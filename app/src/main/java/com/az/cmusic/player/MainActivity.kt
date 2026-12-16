@@ -113,8 +113,8 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             background = circleBg()
-            layoutParams = FrameLayout.LayoutParams(dp(context, boxDp.toFloat()),
-                dp(context, boxDp.toFloat()))
+            layoutParams = FrameLayout.LayoutParams(dp(this@MainActivity, boxDp.toFloat()),
+                dp(this@MainActivity, boxDp.toFloat()))
             setOnClickListener { haptic(it); onClick() }
         }
     }
@@ -128,7 +128,7 @@ class MainActivity : Activity() {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(context, 20f), dp(context, 48f), dp(context, 20f), dp(context, 28f))
+            setPadding(dp(this@MainActivity, 20f), dp(this@MainActivity, 48f), dp(this@MainActivity, 20f), dp(this@MainActivity, 28f))
         }
         homeContainer.addView(column, FrameLayout.LayoutParams(-1, -1))
 
@@ -147,7 +147,7 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             maxLines = 2
-            setPadding(0, dp(context, 14f), 0, 0)
+            setPadding(0, dp(this@MainActivity, 14f), 0, 0)
             setOnClickListener {
                 haptic(it)
                 lyricZoom = !lyricZoom
@@ -169,7 +169,7 @@ class MainActivity : Activity() {
         lyricsScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(-1, lyricHeight).apply {
-                topMargin = dp(context, 10f)
+                topMargin = dp(this@MainActivity, 10f)
             }
             setOnTouchListener { _, event ->
                 if (event.action == MotionEvent.ACTION_MOVE)
@@ -179,7 +179,7 @@ class MainActivity : Activity() {
         }
         lyricsBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(context, 4f), dp(context, 56f), dp(context, 4f), dp(context, 56f))
+            setPadding(dp(this@MainActivity, 4f), dp(this@MainActivity, 56f), dp(this@MainActivity, 4f), dp(this@MainActivity, 56f))
         }
         lyricsScroll!!.addView(lyricsBox)
         column.addView(lyricsScroll)
@@ -188,20 +188,20 @@ class MainActivity : Activity() {
         val modeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, dp(context, 6f), 0, 0)
+            setPadding(0, dp(this@MainActivity, 6f), 0, 0)
         }
         repeatBtn = TextView(this).apply {
             textSize = 14f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(dp(context, 14f), dp(context, 6f), dp(context, 14f), dp(context, 6f))
+            setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 6f), dp(this@MainActivity, 14f), dp(this@MainActivity, 6f))
             setOnClickListener { haptic(it); Player.cycleRepeat() }
         }
         shuffleBtn = TextView(this).apply {
             textSize = 14f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(dp(context, 14f), dp(context, 6f), dp(context, 14f), dp(context, 6f))
+            setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 6f), dp(this@MainActivity, 14f), dp(this@MainActivity, 6f))
             setOnClickListener { haptic(it); Player.toggleShuffle() }
         }
         modeRow.addView(repeatBtn)
@@ -225,7 +225,7 @@ class MainActivity : Activity() {
             gravity = Gravity.END
         }
         wave = WaveProgressView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(context, 38f), 1f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(this@MainActivity, 38f), 1f)
             contentDescription = "播放进度"
             onScrub = { p -> scrubProgress = p; tickHome() }
             onSeek = { p ->
@@ -242,7 +242,7 @@ class MainActivity : Activity() {
         val controlRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, dp(context, 8f), 0, 0)
+            setPadding(0, dp(this@MainActivity, 8f), 0, 0)
         }
         heartBtn = iconButton("♡", 17f, 36) {
             Player.song?.let { Player.toggleFav(it) }
@@ -257,8 +257,8 @@ class MainActivity : Activity() {
                 shape = GradientDrawable.OVAL
                 setColor(0x40FFFFFF)
             }
-            layoutParams = LinearLayout.LayoutParams(dp(context, 64f), dp(context, 64f)).apply {
-                leftMargin = dp(context, 14f); rightMargin = dp(context, 14f)
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 64f), dp(this@MainActivity, 64f)).apply {
+                leftMargin = dp(this@MainActivity, 14f); rightMargin = dp(this@MainActivity, 14f)
             }
             setOnClickListener { haptic(it); Player.toggle() }
         }
@@ -277,10 +277,10 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                cornerRadius = dp(context, 14f).toFloat()
+                cornerRadius = dp(this@MainActivity, 14f).toFloat()
                 setColor(0x66000000)
             }
-            setPadding(dp(context, 14f), dp(context, 6f), dp(context, 14f), dp(context, 6f))
+            setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 6f), dp(this@MainActivity, 14f), dp(this@MainActivity, 6f))
             visibility = View.GONE
         }
         homeContainer.addView(msgText, FrameLayout.LayoutParams(-2, -2).apply {
@@ -294,7 +294,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
         }
         avatarBtn = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(context, 40f), dp(context, 40f))
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 40f), dp(this@MainActivity, 40f))
             background = circleBg()
             setOnClickListener { haptic(it); showAccount() }
         }
@@ -381,7 +381,7 @@ class MainActivity : Activity() {
             TextView(this).apply {
                 text = line.text
                 typeface = Typeface.DEFAULT_BOLD
-                setPadding(0, dp(context, 2f), 0, dp(context, 2f))
+                setPadding(0, dp(this@MainActivity, 2f), 0, dp(this@MainActivity, 2f))
                 setOnClickListener { haptic(it); Player.seekToLyric(line) }
             }.also { box.addView(it) }
         }
@@ -535,7 +535,7 @@ class MainActivity : Activity() {
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(context, 16f), dp(context, 48f), dp(context, 16f), dp(context, 16f))
+            setPadding(dp(this@MainActivity, 16f), dp(this@MainActivity, 48f), dp(this@MainActivity, 16f), dp(this@MainActivity, 16f))
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -545,7 +545,7 @@ class MainActivity : Activity() {
             text = "‹ 返回"
             textSize = 16f
             setTextColor(Color.WHITE)
-            setPadding(0, dp(context, 8f), dp(context, 16f), dp(context, 8f))
+            setPadding(0, dp(this@MainActivity, 8f), dp(this@MainActivity, 16f), dp(this@MainActivity, 8f))
             setOnClickListener { haptic(it); root.removeView(page) }
         }
         val titleTv = TextView(this).apply {
@@ -564,7 +564,7 @@ class MainActivity : Activity() {
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(context, 10f), 0, dp(context, 30f))
+            setPadding(0, dp(this@MainActivity, 10f), 0, dp(this@MainActivity, 30f))
         }
         scroll.addView(content)
         column.addView(scroll)
@@ -579,7 +579,7 @@ class MainActivity : Activity() {
         textSize = 15f
         typeface = Typeface.DEFAULT_BOLD
         setTextColor(0x99FFFFFF.toInt())
-        setPadding(0, dp(context, 18f), 0, dp(context, 8f))
+        setPadding(0, dp(this@MainActivity, 18f), 0, dp(this@MainActivity, 8f))
     }
 
     private fun bodyText(text: String, size: Float = 14f, color: Int = Color.WHITE): TextView =
@@ -587,16 +587,16 @@ class MainActivity : Activity() {
             this.text = text
             textSize = size
             setTextColor(color)
-            setPadding(0, dp(context, 4f), 0, dp(context, 4f))
+            setPadding(0, dp(this@MainActivity, 4f), 0, dp(this@MainActivity, 4f))
         }
 
     private fun coverView(img: String, colors: List<String>, sizeDp: Int): FrameLayout {
         val frame = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(context, sizeDp.toFloat()),
-                dp(context, sizeDp.toFloat()))
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, sizeDp.toFloat()),
+                dp(this@MainActivity, sizeDp.toFloat()))
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 colors.map { hexColor(it) }.toIntArray()).apply {
-                cornerRadius = dp(context, 10f).toFloat()
+                cornerRadius = dp(this@MainActivity, 10f).toFloat()
             }
             clipToOutline = true
             outlineProvider = object : android.view.ViewOutlineProvider() {
@@ -625,7 +625,7 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(context, 7f), 0, dp(context, 7f))
+            setPadding(0, dp(this@MainActivity, 7f), 0, dp(this@MainActivity, 7f))
         }
         row.addView(coverView(song.img, song.colors, 48))
         val isCurrent = Player.song?.id == song.id
@@ -634,7 +634,7 @@ class MainActivity : Activity() {
             textSize = 20f
             setTextColor(Color.parseColor("#0A84FF"))
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(context, 42f), dp(context, 42f))
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 42f), dp(this@MainActivity, 42f))
             setOnClickListener {
                 haptic(it)
                 if (isCurrent) Player.toggle() else onPlay()
@@ -665,7 +665,7 @@ class MainActivity : Activity() {
             setTextColor(if (Player.favorites.contains(song.id))
                 Color.parseColor("#FF2D55") else 0x99FFFFFF.toInt())
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(dp(context, 40f), dp(context, 40f))
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 40f), dp(this@MainActivity, 40f))
             setOnClickListener {
                 haptic(it)
                 Player.toggleFav(song)
@@ -693,7 +693,7 @@ class MainActivity : Activity() {
             text = label()
             textSize = 14f
             setTextColor(Color.WHITE)
-            setPadding(dp(context, 10f), dp(context, 8f), dp(context, 10f), dp(context, 8f))
+            setPadding(dp(this@MainActivity, 10f), dp(this@MainActivity, 8f), dp(this@MainActivity, 10f), dp(this@MainActivity, 8f))
             setOnClickListener { v ->
                 haptic(v)
                 val options = listOf(
@@ -725,13 +725,13 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(context, 14f).toFloat()
+                        cornerRadius = dp(this@MainActivity, 14f).toFloat()
                         setColor(0x1AFFFFFF)
                     }
-                    setPadding(dp(context, 14f), dp(context, 16f),
-                        dp(context, 14f), dp(context, 16f))
+                    setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 16f),
+                        dp(this@MainActivity, 14f), dp(this@MainActivity, 16f))
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-                        rightMargin = dp(context, 8f)
+                        rightMargin = dp(this@MainActivity, 8f)
                     }
                     addView(TextView(context).apply {
                         text = glyph; textSize = 18f; setTextColor(Color.WHITE)
@@ -750,7 +750,7 @@ class MainActivity : Activity() {
             var tab = 0
             val tabRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(context, 16f), 0, dp(context, 8f))
+                setPadding(0, dp(this@MainActivity, 16f), 0, dp(this@MainActivity, 8f))
             }
             val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             fun renderTab() {
@@ -776,8 +776,8 @@ class MainActivity : Activity() {
                             val cell = LinearLayout(this).apply {
                                 orientation = LinearLayout.VERTICAL
                                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-                                    setMargins(dp(context, 4f), dp(context, 4f),
-                                        dp(context, 4f), dp(context, 10f))
+                                    setMargins(dp(this@MainActivity, 4f), dp(this@MainActivity, 4f),
+                                        dp(this@MainActivity, 4f), dp(this@MainActivity, 10f))
                                 }
                             }
                             val coverFrame = FrameLayout(this)
@@ -792,10 +792,10 @@ class MainActivity : Activity() {
                                     setColor(0x990A84FF.toInt())
                                 }
                                 layoutParams = FrameLayout.LayoutParams(
-                                    dp(context, 32f), dp(context, 32f)).apply {
+                                    dp(this@MainActivity, 32f), dp(this@MainActivity, 32f)).apply {
                                     gravity = Gravity.END or Gravity.BOTTOM
-                                    rightMargin = dp(context, 6f)
-                                    bottomMargin = dp(context, 6f)
+                                    rightMargin = dp(this@MainActivity, 6f)
+                                    bottomMargin = dp(this@MainActivity, 6f)
                                 }
                                 setOnClickListener {
                                     haptic(it)
@@ -840,13 +840,13 @@ class MainActivity : Activity() {
                     text = name
                     textSize = 15f
                     gravity = Gravity.CENTER
-                    setPadding(dp(context, 16f), dp(context, 8f),
-                        dp(context, 16f), dp(context, 8f))
+                    setPadding(dp(this@MainActivity, 16f), dp(this@MainActivity, 8f),
+                        dp(this@MainActivity, 16f), dp(this@MainActivity, 8f))
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 }
                 fun style() {
                     tv.background = GradientDrawable().apply {
-                        cornerRadius = dp(context, 10f).toFloat()
+                        cornerRadius = dp(this@MainActivity, 10f).toFloat()
                         setColor(if (tab == i) 0x33FFFFFF else 0x00000000)
                     }
                     tv.setTextColor(if (tab == i) Color.WHITE else 0x99FFFFFF.toInt())
@@ -855,7 +855,7 @@ class MainActivity : Activity() {
                     for (j in 0 until tabRow.childCount) {
                         val child = tabRow.getChildAt(j) as TextView
                         child.background = GradientDrawable().apply {
-                            cornerRadius = dp(context, 10f).toFloat()
+                            cornerRadius = dp(this@MainActivity, 10f).toFloat()
                             setColor(if (tab == j) 0x33FFFFFF else 0x00000000)
                         }
                         child.setTextColor(if (tab == j) Color.WHITE else 0x99FFFFFF.toInt())
@@ -879,7 +879,7 @@ class MainActivity : Activity() {
             val modeBtn = TextView(this).apply {
                 textSize = 20f
                 setTextColor(Color.WHITE)
-                setPadding(dp(context, 10f), dp(context, 8f), dp(context, 10f), dp(context, 8f))
+                setPadding(dp(this@MainActivity, 10f), dp(this@MainActivity, 8f), dp(this@MainActivity, 10f), dp(this@MainActivity, 8f))
                 contentDescription = "循环/随机切换"
             }
             fun refreshMode() {
@@ -912,7 +912,7 @@ class MainActivity : Activity() {
                         textSize = 15f
                         setTextColor(0x99FFFFFF.toInt())
                         gravity = Gravity.CENTER
-                        layoutParams = LinearLayout.LayoutParams(dp(context, 36f), dp(context, 40f))
+                        layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 36f), dp(this@MainActivity, 40f))
                         setOnClickListener {
                             haptic(it)
                             if (i != Player.index) {
@@ -938,7 +938,7 @@ class MainActivity : Activity() {
                 text = "清空"
                 textSize = 15f
                 setTextColor(Color.parseColor("#FF453A"))
-                setPadding(dp(context, 10f), dp(context, 8f), dp(context, 10f), dp(context, 8f))
+                setPadding(dp(this@MainActivity, 10f), dp(this@MainActivity, 8f), dp(this@MainActivity, 10f), dp(this@MainActivity, 8f))
                 setOnClickListener {
                     haptic(it)
                     val cur = Player.song
@@ -977,7 +977,7 @@ class MainActivity : Activity() {
                 text = "刷新"
                 textSize = 15f
                 setTextColor(Color.parseColor("#0A84FF"))
-                setPadding(0, dp(context, 6f), 0, dp(context, 6f))
+                setPadding(0, dp(this@MainActivity, 6f), 0, dp(this@MainActivity, 6f))
             }
             content.addView(refresh)
             val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1004,14 +1004,14 @@ class MainActivity : Activity() {
                                 val row = LinearLayout(this).apply {
                                     orientation = LinearLayout.HORIZONTAL
                                     gravity = Gravity.CENTER_VERTICAL
-                                    setPadding(0, dp(context, 7f), 0, dp(context, 7f))
+                                    setPadding(0, dp(this@MainActivity, 7f), 0, dp(this@MainActivity, 7f))
                                 }
                                 row.addView(coverView(pl.cover,
                                     PlatformAPI.colors(pl.platform), 48))
                                 val texts = LinearLayout(this).apply {
                                     orientation = LinearLayout.VERTICAL
                                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-                                    setPadding(dp(context, 12f), 0, 0, 0)
+                                    setPadding(dp(this@MainActivity, 12f), 0, 0, 0)
                                 }
                                 texts.addView(TextView(this).apply {
                                     text = pl.name; textSize = 16f
@@ -1028,7 +1028,7 @@ class MainActivity : Activity() {
                                     setTextColor(Color.parseColor("#0A84FF"))
                                     gravity = Gravity.CENTER
                                     layoutParams = LinearLayout.LayoutParams(
-                                        dp(context, 44f), dp(context, 44f))
+                                        dp(this@MainActivity, 44f), dp(this@MainActivity, 44f))
                                     setOnClickListener {
                                         haptic(it)
                                         io.execute {
@@ -1109,18 +1109,18 @@ class MainActivity : Activity() {
             val inputRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(context, 12f), 0, dp(context, 8f))
+                setPadding(0, dp(this@MainActivity, 12f), 0, dp(this@MainActivity, 8f))
             }
             val input = EditText(this).apply {
                 hint = "搜歌曲"
                 setHintTextColor(0x66FFFFFF)
                 setTextColor(Color.WHITE)
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(context, 12f).toFloat()
+                    cornerRadius = dp(this@MainActivity, 12f).toFloat()
                     setColor(0x1AFFFFFF)
                 }
-                setPadding(dp(context, 14f), dp(context, 12f),
-                    dp(context, 14f), dp(context, 12f))
+                setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 12f),
+                    dp(this@MainActivity, 14f), dp(this@MainActivity, 12f))
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             }
@@ -1129,7 +1129,7 @@ class MainActivity : Activity() {
                 textSize = 16f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor("#0A84FF"))
-                setPadding(dp(context, 14f), dp(context, 10f), dp(context, 6f), dp(context, 10f))
+                setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 10f), dp(this@MainActivity, 6f), dp(this@MainActivity, 10f))
             }
             inputRow.addView(input)
             inputRow.addView(searchBtn)
@@ -1194,7 +1194,7 @@ class MainActivity : Activity() {
                 val refreshBtn = TextView(this).apply {
                     text = "↻"; textSize = 20f; setTextColor(Color.WHITE)
                     gravity = Gravity.CENTER
-                    layoutParams = LinearLayout.LayoutParams(dp(context, 36f), dp(context, 36f))
+                    layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 36f), dp(this@MainActivity, 36f))
                     setOnClickListener { haptic(it); loadHot() }
                 }
                 header.addView(refreshBtn)
@@ -1230,14 +1230,14 @@ class MainActivity : Activity() {
                                     setTextColor(Color.WHITE)
                                     maxLines = 1
                                     background = GradientDrawable().apply {
-                                        cornerRadius = dp(context, 17f).toFloat()
+                                        cornerRadius = dp(this@MainActivity, 17f).toFloat()
                                         setColor(0x1AFFFFFF)
                                     }
-                                    setPadding(dp(context, 12f), dp(context, 8f),
-                                        dp(context, 12f), dp(context, 8f))
+                                    setPadding(dp(this@MainActivity, 12f), dp(this@MainActivity, 8f),
+                                        dp(this@MainActivity, 12f), dp(this@MainActivity, 8f))
                                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-                                        setMargins(dp(context, 4f), dp(context, 4f),
-                                            dp(context, 4f), dp(context, 4f))
+                                        setMargins(dp(this@MainActivity, 4f), dp(this@MainActivity, 4f),
+                                            dp(this@MainActivity, 4f), dp(this@MainActivity, 4f))
                                     }
                                     setOnClickListener {
                                         haptic(it)
@@ -1264,12 +1264,12 @@ class MainActivity : Activity() {
                     text = pf.name
                     textSize = 14f
                     gravity = Gravity.CENTER
-                    setPadding(0, dp(context, 8f), 0, dp(context, 8f))
+                    setPadding(0, dp(this@MainActivity, 8f), 0, dp(this@MainActivity, 8f))
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 }
                 fun style() {
                     tv.background = GradientDrawable().apply {
-                        cornerRadius = dp(context, 10f).toFloat()
+                        cornerRadius = dp(this@MainActivity, 10f).toFloat()
                         setColor(if (platform == pf.name) 0x33FFFFFF else 0x00000000)
                     }
                     tv.setTextColor(if (platform == pf.name) Color.WHITE else 0x99FFFFFF.toInt())
@@ -1281,7 +1281,7 @@ class MainActivity : Activity() {
                         val child = platformRow.getChildAt(j) as TextView
                         val on = child.text == platform
                         child.background = GradientDrawable().apply {
-                            cornerRadius = dp(context, 10f).toFloat()
+                            cornerRadius = dp(this@MainActivity, 10f).toFloat()
                             setColor(if (on) 0x33FFFFFF else 0x00000000)
                         }
                         child.setTextColor(if (on) Color.WHITE else 0x99FFFFFF.toInt())
@@ -1321,11 +1321,11 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(context, 16f).toFloat()
+                    cornerRadius = dp(this@MainActivity, 16f).toFloat()
                     setColor(0x14FFFFFF)
                 }
-                setPadding(dp(context, 16f), dp(context, 14f),
-                    dp(context, 16f), dp(context, 14f))
+                setPadding(dp(this@MainActivity, 16f), dp(this@MainActivity, 14f),
+                    dp(this@MainActivity, 16f), dp(this@MainActivity, 14f))
             }
             listenCard.addView(TextView(this).apply {
                 text = "🕐 累计听歌时长"; textSize = 16f; setTextColor(Color.WHITE)
@@ -1340,7 +1340,7 @@ class MainActivity : Activity() {
 
             val platformRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(context, 18f), 0, 0)
+                setPadding(0, dp(this@MainActivity, 18f), 0, 0)
             }
             val bodyBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -1361,15 +1361,15 @@ class MainActivity : Activity() {
                 // 扫码/短信切换
                 val modeRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, dp(context, 16f), 0, dp(context, 12f))
+                    setPadding(0, dp(this@MainActivity, 16f), 0, dp(this@MainActivity, 12f))
                 }
                 listOf("扫码", "短信验证码").forEachIndexed { i, name ->
                     val tv = TextView(this).apply {
                         text = name; textSize = 15f; gravity = Gravity.CENTER
-                        setPadding(0, dp(context, 9f), 0, dp(context, 9f))
+                        setPadding(0, dp(this@MainActivity, 9f), 0, dp(this@MainActivity, 9f))
                         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                         background = GradientDrawable().apply {
-                            cornerRadius = dp(context, 10f).toFloat()
+                            cornerRadius = dp(this@MainActivity, 10f).toFloat()
                             setColor(if (mode == i) 0x33FFFFFF else 0x00000000)
                         }
                         setTextColor(if (mode == i) Color.WHITE else 0x99FFFFFF.toInt())
@@ -1392,21 +1392,21 @@ class MainActivity : Activity() {
                         textSize = 14f
                         setTextColor(0x99FFFFFF.toInt())
                         gravity = Gravity.CENTER
-                        setPadding(dp(context, 24f), 0, dp(context, 24f), dp(context, 14f))
+                        setPadding(dp(this@MainActivity, 24f), 0, dp(this@MainActivity, 24f), dp(this@MainActivity, 14f))
                     })
                     val qrFrame = FrameLayout(this).apply {
                         background = GradientDrawable().apply {
-                            cornerRadius = dp(context, 24f).toFloat()
+                            cornerRadius = dp(this@MainActivity, 24f).toFloat()
                             setColor(Color.WHITE)
                         }
                         layoutParams = LinearLayout.LayoutParams(
-                            dp(context, 252f), dp(context, 252f)).apply {
+                            dp(this@MainActivity, 252f), dp(this@MainActivity, 252f)).apply {
                             gravity = Gravity.CENTER_HORIZONTAL
                         }
                     }
                     val qrImage = ImageView(this).apply {
                         layoutParams = FrameLayout.LayoutParams(
-                            dp(context, 224f), dp(context, 224f)).apply {
+                            dp(this@MainActivity, 224f), dp(this@MainActivity, 224f)).apply {
                             gravity = Gravity.CENTER
                         }
                     }
@@ -1424,8 +1424,8 @@ class MainActivity : Activity() {
                         text = qr.status
                         textSize = 14f
                         gravity = Gravity.CENTER
-                        setPadding(dp(context, 24f), dp(context, 14f),
-                            dp(context, 24f), dp(context, 10f))
+                        setPadding(dp(this@MainActivity, 24f), dp(this@MainActivity, 14f),
+                            dp(this@MainActivity, 24f), dp(this@MainActivity, 10f))
                     }
                     bodyBox.addView(statusTv)
                     fun refreshQr() {
@@ -1455,11 +1455,11 @@ class MainActivity : Activity() {
                         setTextColor(Color.WHITE)
                         gravity = Gravity.CENTER
                         background = GradientDrawable().apply {
-                            cornerRadius = dp(context, 20f).toFloat()
+                            cornerRadius = dp(this@MainActivity, 20f).toFloat()
                             setColor(0x26FFFFFF)
                         }
-                        setPadding(dp(context, 22f), dp(context, 10f),
-                            dp(context, 22f), dp(context, 10f))
+                        setPadding(dp(this@MainActivity, 22f), dp(this@MainActivity, 10f),
+                            dp(this@MainActivity, 22f), dp(this@MainActivity, 10f))
                         layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
                             gravity = Gravity.CENTER_HORIZONTAL
                         }
@@ -1471,7 +1471,7 @@ class MainActivity : Activity() {
                         textSize = 15f
                         setTextColor(Color.parseColor("#FF453A"))
                         gravity = Gravity.CENTER
-                        setPadding(0, dp(context, 14f), 0, dp(context, 6f))
+                        setPadding(0, dp(this@MainActivity, 14f), 0, dp(this@MainActivity, 6f))
                         setOnClickListener { haptic(it); qr.start(selected) }
                     })
                 } else {
@@ -1481,17 +1481,17 @@ class MainActivity : Activity() {
                         setHintTextColor(0x66FFFFFF)
                         setTextColor(Color.WHITE)
                         background = GradientDrawable().apply {
-                            cornerRadius = dp(context, 14f).toFloat()
+                            cornerRadius = dp(this@MainActivity, 14f).toFloat()
                             setColor(0x1AFFFFFF)
                         }
-                        setPadding(dp(context, 14f), dp(context, 14f),
-                            dp(context, 14f), dp(context, 14f))
+                        setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 14f),
+                            dp(this@MainActivity, 14f), dp(this@MainActivity, 14f))
                     }
                     bodyBox.addView(phoneInput)
                     val codeRow = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
-                        setPadding(0, dp(context, 12f), 0, 0)
+                        setPadding(0, dp(this@MainActivity, 12f), 0, 0)
                     }
                     val codeInput = EditText(this).apply {
                         hint = "验证码"
@@ -1499,11 +1499,11 @@ class MainActivity : Activity() {
                         setHintTextColor(0x66FFFFFF)
                         setTextColor(Color.WHITE)
                         background = GradientDrawable().apply {
-                            cornerRadius = dp(context, 14f).toFloat()
+                            cornerRadius = dp(this@MainActivity, 14f).toFloat()
                             setColor(0x1AFFFFFF)
                         }
-                        setPadding(dp(context, 14f), dp(context, 14f),
-                            dp(context, 14f), dp(context, 14f))
+                        setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 14f),
+                            dp(this@MainActivity, 14f), dp(this@MainActivity, 14f))
                         layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                     }
                     val smsMsg = bodyText("", 13f, 0x99FFFFFF.toInt())
@@ -1511,7 +1511,7 @@ class MainActivity : Activity() {
                         text = "发送验证码"
                         textSize = 15f
                         setTextColor(Color.parseColor("#FF453A"))
-                        setPadding(dp(context, 14f), dp(context, 10f), 0, dp(context, 10f))
+                        setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 10f), 0, dp(this@MainActivity, 10f))
                         setOnClickListener {
                             haptic(it)
                             qr.platform = selected
@@ -1527,7 +1527,7 @@ class MainActivity : Activity() {
                         typeface = Typeface.DEFAULT_BOLD
                         setTextColor(Color.WHITE)
                         gravity = Gravity.CENTER
-                        setPadding(0, dp(context, 16f), 0, dp(context, 6f))
+                        setPadding(0, dp(this@MainActivity, 16f), 0, dp(this@MainActivity, 6f))
                         setOnClickListener {
                             haptic(it)
                             qr.platform = selected
@@ -1549,7 +1549,7 @@ class MainActivity : Activity() {
                     textSize = 15f
                     setTextColor(0x99FFFFFF.toInt())
                     gravity = Gravity.CENTER
-                    setPadding(0, dp(context, 18f), 0, dp(context, 8f))
+                    setPadding(0, dp(this@MainActivity, 18f), 0, dp(this@MainActivity, 8f))
                     setOnClickListener { haptic(it); showWebLogin(selected) }
                 })
                 if (PlatformAPI.isLoggedIn(selected.name)) {
@@ -1558,7 +1558,7 @@ class MainActivity : Activity() {
                         textSize = 15f
                         setTextColor(Color.parseColor("#FF453A"))
                         gravity = Gravity.CENTER
-                        setPadding(0, dp(context, 8f), 0, dp(context, 8f))
+                        setPadding(0, dp(this@MainActivity, 8f), 0, dp(this@MainActivity, 8f))
                         setOnClickListener {
                             haptic(it)
                             logout(selected)
@@ -1607,12 +1607,12 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(context, 16f).toFloat()
+                    cornerRadius = dp(this@MainActivity, 16f).toFloat()
                     setColor(if (on) (color and 0x00FFFFFF) or 0x29000000 else 0x0DFFFFFF)
                 }
-                setPadding(0, dp(context, 14f), 0, dp(context, 14f))
+                setPadding(0, dp(this@MainActivity, 14f), 0, dp(this@MainActivity, 14f))
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-                    leftMargin = dp(context, 4f); rightMargin = dp(context, 4f)
+                    leftMargin = dp(this@MainActivity, 4f); rightMargin = dp(this@MainActivity, 4f)
                 }
                 setOnClickListener { haptic(it); onPick(pf) }
             }
@@ -1654,7 +1654,7 @@ class MainActivity : Activity() {
     private fun showWebLogin(pf: PlatformDef) {
         showPage("${pf.name}登录") { content ->
             val webView = android.webkit.WebView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(-1, dp(context, 520f))
+                layoutParams = LinearLayout.LayoutParams(-1, dp(this@MainActivity, 520f))
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.userAgentString = Http.DESKTOP_UA
@@ -1705,15 +1705,15 @@ class MainActivity : Activity() {
             }
             btnRow.addView(TextView(this).apply {
                 text = "刷新"; textSize = 16f; setTextColor(Color.WHITE)
-                setPadding(dp(context, 20f), dp(context, 10f),
-                    dp(context, 20f), dp(context, 10f))
+                setPadding(dp(this@MainActivity, 20f), dp(this@MainActivity, 10f),
+                    dp(this@MainActivity, 20f), dp(this@MainActivity, 10f))
                 setOnClickListener { haptic(it); webView.reload() }
             })
             btnRow.addView(TextView(this).apply {
                 text = "检测登录状态"; textSize = 16f
                 typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
-                setPadding(dp(context, 20f), dp(context, 10f),
-                    dp(context, 20f), dp(context, 10f))
+                setPadding(dp(this@MainActivity, 20f), dp(this@MainActivity, 10f),
+                    dp(this@MainActivity, 20f), dp(this@MainActivity, 10f))
                 setOnClickListener { haptic(it); check(auto = false) }
             })
             content.addView(btnRow)
@@ -1726,7 +1726,7 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(context, 8f), 0, dp(context, 8f))
+            setPadding(0, dp(this@MainActivity, 8f), 0, dp(this@MainActivity, 8f))
         }
         row.addView(TextView(this).apply {
             text = title; textSize = 16f; setTextColor(Color.WHITE)
@@ -1744,7 +1744,7 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(context, 10f), 0, dp(context, 10f))
+            setPadding(0, dp(this@MainActivity, 10f), 0, dp(this@MainActivity, 10f))
         }
         row.addView(TextView(this).apply {
             text = title; textSize = 16f; setTextColor(Color.WHITE)
@@ -1774,17 +1774,17 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(context, 4f), 0, dp(context, 4f))
+            setPadding(0, dp(this@MainActivity, 4f), 0, dp(this@MainActivity, 4f))
         }
         row.addView(TextView(this).apply {
             text = title; textSize = 14f; setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(dp(context, 64f), -2)
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 64f), -2)
         })
         val valueTv = TextView(this).apply {
             text = format(value); textSize = 13f
             setTextColor(0x99FFFFFF.toInt())
             gravity = Gravity.END
-            layoutParams = LinearLayout.LayoutParams(dp(context, 52f), -2)
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 52f), -2)
         }
         val seek = SeekBar(this).apply {
             max = 1000
@@ -1884,11 +1884,11 @@ class MainActivity : Activity() {
                 setHintTextColor(0x66FFFFFF)
                 setTextColor(Color.WHITE)
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(context, 12f).toFloat()
+                    cornerRadius = dp(this@MainActivity, 12f).toFloat()
                     setColor(0x1AFFFFFF)
                 }
-                setPadding(dp(context, 14f), dp(context, 12f),
-                    dp(context, 14f), dp(context, 12f))
+                setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 12f),
+                    dp(this@MainActivity, 14f), dp(this@MainActivity, 12f))
                 inputType = android.text.InputType.TYPE_TEXT_VARIATION_URI
             }
             content.addView(linkInput)
@@ -1897,14 +1897,14 @@ class MainActivity : Activity() {
                 text = "从链接导入"
                 textSize = 16f
                 setTextColor(Color.parseColor("#0A84FF"))
-                setPadding(0, dp(context, 12f), 0, dp(context, 6f))
+                setPadding(0, dp(this@MainActivity, 12f), 0, dp(this@MainActivity, 6f))
             }
             content.addView(importBtn)
             content.addView(TextView(this).apply {
                 text = "填入示例链接"
                 textSize = 15f
                 setTextColor(Color.parseColor("#0A84FF"))
-                setPadding(0, dp(context, 6f), 0, dp(context, 6f))
+                setPadding(0, dp(this@MainActivity, 6f), 0, dp(this@MainActivity, 6f))
                 setOnClickListener {
                     haptic(it)
                     linkInput.setText(
@@ -1922,7 +1922,7 @@ class MainActivity : Activity() {
                     val row = LinearLayout(this).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
-                        setPadding(0, dp(context, 8f), 0, dp(context, 8f))
+                        setPadding(0, dp(this@MainActivity, 8f), 0, dp(this@MainActivity, 8f))
                     }
                     val texts = LinearLayout(this).apply {
                         orientation = LinearLayout.VERTICAL
@@ -1951,8 +1951,8 @@ class MainActivity : Activity() {
                         text = "测延迟"
                         textSize = 13f
                         setTextColor(Color.parseColor("#0A84FF"))
-                        setPadding(dp(context, 8f), dp(context, 8f),
-                            dp(context, 8f), dp(context, 8f))
+                        setPadding(dp(this@MainActivity, 8f), dp(this@MainActivity, 8f),
+                            dp(this@MainActivity, 8f), dp(this@MainActivity, 8f))
                         setOnClickListener { v ->
                             haptic(v)
                             text = "检测中…"
@@ -2105,6 +2105,24 @@ class MainActivity : Activity() {
                 "退出 App 后在其他应用上方悬浮显示当前歌词。需要系统悬浮窗权限；关掉后不再悬浮，通知栏和锁屏仍显示歌名歌手和播放按钮。",
                 12f, 0x99FFFFFF.toInt()))
 
+            val sleepOptions = listOf(0, 5, 10, 15, 20, 30, 45, 60, 90, 120)
+            val sleepLabels = sleepOptions.map { if (it == 0) "关闭" else "$it 分钟" }
+            val sleepNote = bodyText("", 12f, 0x99FFFFFF.toInt())
+            fun refreshSleepNote() {
+                sleepNote.text = if (Player.sleepMinutes > 0 && Player.sleepEndText.isNotEmpty())
+                    "已设定：${Player.sleepEndText} 淡出暂停播放。改选时长重新计时，选「关闭」取消。"
+                else "选时长后开始计时，到点淡出暂停播放（睡眠定时器）。只在本次打开 App 期间有效，重启后自动关闭。"
+            }
+            content.addView(pickerRow("定时关闭",
+                if (Player.sleepMinutes == 0) "关闭" else "${Player.sleepMinutes} 分钟",
+                sleepLabels) {
+                Player.sleepMinutes = sleepOptions[it]
+                Player.applySleepTimer()
+                refreshSleepNote()
+            })
+            refreshSleepNote()
+            content.addView(sleepNote)
+
             // 自定义背景
             content.addView(sectionLabel("自定义背景"))
             val bgStatus = bodyText("", 15f)
@@ -2127,8 +2145,8 @@ class MainActivity : Activity() {
                 val preview = BackgroundView(this).apply {
                     layoutParams = LinearLayout.LayoutParams(pw, ph).apply {
                         gravity = Gravity.CENTER_HORIZONTAL
-                        topMargin = dp(context, 10f)
-                        bottomMargin = dp(context, 10f)
+                        topMargin = dp(this@MainActivity, 10f)
+                        bottomMargin = dp(this@MainActivity, 10f)
                     }
                     clipToOutline = true
                     outlineProvider = object : android.view.ViewOutlineProvider() {
@@ -2165,7 +2183,7 @@ class MainActivity : Activity() {
                     text = "重置调节"
                     textSize = 15f
                     setTextColor(Color.parseColor("#0A84FF"))
-                    setPadding(0, dp(context, 10f), 0, dp(context, 6f))
+                    setPadding(0, dp(this@MainActivity, 10f), 0, dp(this@MainActivity, 6f))
                     setOnClickListener {
                         haptic(it)
                         Player.bgBlur = 0f
@@ -2181,7 +2199,7 @@ class MainActivity : Activity() {
                 text = "从相册选图片"
                 textSize = 16f
                 setTextColor(Color.parseColor("#0A84FF"))
-                setPadding(0, dp(context, 10f), 0, dp(context, 6f))
+                setPadding(0, dp(this@MainActivity, 10f), 0, dp(this@MainActivity, 6f))
                 setOnClickListener {
                     haptic(it)
                     pendingBgKind = "image"
@@ -2192,7 +2210,7 @@ class MainActivity : Activity() {
                 text = "从相册选视频"
                 textSize = 16f
                 setTextColor(Color.parseColor("#0A84FF"))
-                setPadding(0, dp(context, 6f), 0, dp(context, 6f))
+                setPadding(0, dp(this@MainActivity, 6f), 0, dp(this@MainActivity, 6f))
                 setOnClickListener {
                     haptic(it)
                     pendingBgKind = "video"
@@ -2203,7 +2221,7 @@ class MainActivity : Activity() {
                 text = "恢复默认背景（封面取色）"
                 textSize = 16f
                 setTextColor(Color.parseColor("#0A84FF"))
-                setPadding(0, dp(context, 6f), 0, dp(context, 6f))
+                setPadding(0, dp(this@MainActivity, 6f), 0, dp(this@MainActivity, 6f))
                 setOnClickListener {
                     haptic(it)
                     Player.bgFile()?.delete()
@@ -2246,7 +2264,7 @@ class MainActivity : Activity() {
                 text = "清理缓存"
                 textSize = 16f
                 setTextColor(Color.parseColor("#FF453A"))
-                setPadding(0, dp(context, 10f), 0, dp(context, 6f))
+                setPadding(0, dp(this@MainActivity, 10f), 0, dp(this@MainActivity, 6f))
                 setOnClickListener {
                     haptic(it)
                     SongCache.clear()
@@ -2262,7 +2280,7 @@ class MainActivity : Activity() {
             content.addView(bodyText("开发者：Scc-ccc", 15f))
             val versionName = try {
                 packageManager.getPackageInfo(packageName, 0).versionName
-            } catch (e: Exception) { "0.3.0" }
+            } catch (e: Exception) { "0.3.1" }
             content.addView(bodyText("版本：v$versionName", 15f))
         }
     }
@@ -2277,11 +2295,11 @@ class MainActivity : Activity() {
                 setHintTextColor(0x66FFFFFF)
                 setTextColor(Color.WHITE)
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(context, 12f).toFloat()
+                    cornerRadius = dp(this@MainActivity, 12f).toFloat()
                     setColor(0x1AFFFFFF)
                 }
-                setPadding(dp(context, 14f), dp(context, 12f),
-                    dp(context, 14f), dp(context, 12f))
+                setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 12f),
+                    dp(this@MainActivity, 14f), dp(this@MainActivity, 12f))
             }
             content.addView(nameInput)
             val linkInput = EditText(this).apply {
@@ -2290,13 +2308,13 @@ class MainActivity : Activity() {
                 setHintTextColor(0x66FFFFFF)
                 setTextColor(Color.WHITE)
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(context, 12f).toFloat()
+                    cornerRadius = dp(this@MainActivity, 12f).toFloat()
                     setColor(0x1AFFFFFF)
                 }
-                setPadding(dp(context, 14f), dp(context, 12f),
-                    dp(context, 14f), dp(context, 12f))
+                setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 12f),
+                    dp(this@MainActivity, 14f), dp(this@MainActivity, 12f))
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
-                    topMargin = dp(context, 12f)
+                    topMargin = dp(this@MainActivity, 12f)
                 }
             }
             content.addView(linkInput)
@@ -2310,7 +2328,7 @@ class MainActivity : Activity() {
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor("#0A84FF"))
                 gravity = Gravity.CENTER
-                setPadding(0, dp(context, 16f), 0, dp(context, 10f))
+                setPadding(0, dp(this@MainActivity, 16f), 0, dp(this@MainActivity, 10f))
                 setOnClickListener { v ->
                     haptic(v)
                     val name = nameInput.text.toString().trim()
@@ -2351,7 +2369,7 @@ class MainActivity : Activity() {
                 textSize = 16f
                 setTextColor(Color.parseColor("#FF453A"))
                 gravity = Gravity.CENTER
-                setPadding(0, dp(context, 14f), 0, dp(context, 10f))
+                setPadding(0, dp(this@MainActivity, 14f), 0, dp(this@MainActivity, 10f))
                 setOnClickListener {
                     haptic(it)
                     Player.sources.remove(entry)
