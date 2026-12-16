@@ -8,6 +8,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.Uri
 import android.media.audiofx.Equalizer
 import android.media.audiofx.PresetReverb
 import android.media.audiofx.Virtualizer
@@ -375,6 +376,55 @@ object Player {
         startCurrent(resumeAt = resumePos, stayOnFail = interruptedSongId == cur.id)
     }
 
+    // 定时关闭（睡眠定时器）：选时长，到点淡出暂停。0 = 关；只在本次运行有效，
+    // 不跨重启（重启后自动关，避免隔天莫名暂停），与 iOS 版一致
+    var sleepMinutes = 0
+    var sleepEndText = ""
+    private var sleepRunnable: Runnable? = null
+    private var sleepFadeRunnable: Runnable? = null
+
+    // 设置里选时长后调用；到点先 3 秒淡出再暂停，音量恢复，
+    // 下次点播放正常出声。改选/关闭会取消上一轮计时
+    fun applySleepTimer() {
+        sleepRunnable?.let { main.removeCallbacks(it) }; sleepRunnable = null
+        sleepFadeRunnable?.let { main.removeCallbacks(it) }; sleepFadeRunnable = null
+        try { mp?.setVolume(1f, 1f) } catch (e: Exception) { }
+        if (sleepMinutes <= 0) { sleepEndText = ""; return }
+        val mins = sleepMinutes
+        val end = java.util.Calendar.getInstance().apply {
+            add(java.util.Calendar.MINUTE, mins)
+        }
+        sleepEndText = String.format("%02d:%02d",
+            end.get(java.util.Calendar.HOUR_OF_DAY), end.get(java.util.Calendar.MINUTE))
+        msg = "定时关闭：$mins 分钟后（$sleepEndText）暂停播放"
+        notifyChange()
+        val r = Runnable {
+            // 淡出 3 秒再暂停，不突然断声
+            var step = 0
+            lateinit var fade: Runnable
+            fade = Runnable {
+                step++
+                val v = 1f - step / 10f
+                try { mp?.setVolume(v, v) } catch (e: Exception) { }
+                if (step < 10) {
+                    sleepFadeRunnable = fade
+                    main.postDelayed(fade, 300)
+                } else {
+                    pauseInternal(interrupted = false)
+                    try { mp?.setVolume(1f, 1f) } catch (e: Exception) { }
+                    sleepMinutes = 0
+                    sleepEndText = ""
+                    msg = "定时关闭时间到，已暂停播放"
+                    notifyChange()
+                }
+            }
+            sleepFadeRunnable = fade
+            main.post(fade)
+        }
+        sleepRunnable = r
+        main.postDelayed(r, mins * 60_000L)
+    }
+
     private fun pauseInternal(interrupted: Boolean) {
         try { mp?.pause() } catch (e: Exception) { }
         finishFade()
@@ -534,7 +584,8 @@ object Player {
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             newPlayer.setWakeMode(appCtx, android.os.PowerManager.PARTIAL_WAKE_LOCK)
             if (url.startsWith("/")) newPlayer.setDataSource(url)
-            else newPlayer.setDataSource(url, mapOf("User-Agent" to Http.DESKTOP_UA))
+            else newPlayer.setDataSource(appCtx, Uri.parse(url),
+                mapOf("User-Agent" to Http.DESKTOP_UA))
             newPlayer.setOnCompletionListener {
                 if (mp === newPlayer) onTrackEnded()
             }
