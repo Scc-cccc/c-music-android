@@ -682,30 +682,77 @@ object LyricsAPI {
         }
     }
 
-    fun fetch(song: Song): List<LyricLine> {
+    // ---- credits-only / 空歌词判定 ----
+    // 有些歌平台只回制作信息（作词/作曲/编曲/制作人…），没有正文。
+    // 制作行可以留在正文歌词开头，但只有制作行不算有歌词，要换源补抓。
+    private val creditColonRe = Regex(
+        """(?i)^[\[【(（]?\s*((音乐|总|执行)?制作人?|作词|作曲|编曲|词曲|监制|混音师?|录音师?|母带(工程师)?|出品(公司)?|发行(公司)?|统筹|策划|宣传|吉他|贝斯|鼓手|键盘|弦乐|和声|伴唱|版权(所有)?|厂牌|op|sp|词|曲)(\s*[/、&+]\s*((音乐|总|执行)?制作人?|作词|作曲|编曲|词曲|监制|混音师?|录音师?|母带(工程师)?|出品(公司)?|发行(公司)?|统筹|策划|宣传|吉他|贝斯|鼓手|键盘|弦乐|和声|伴唱|op|sp|词|曲))*\s*(编写|设计)?\s*[:：]""")
+    private val creditSpaceRe = Regex(
+        """^(作词|作曲|编曲|词曲|制作人|混音|录音|母带|出品|发行)\s+\S.{0,23}$""")
+    private val creditEnRe = Regex(
+        """(?i)^(lyrics?|composed|composer|arranged|arranger|produced|producer|mixing|mastering|recording|engineer|vocals?|guitar|bass|drums?|keyboard|strings|chorus|written|music|words)(\s+(by|and|&))*\s*[:：]""")
+    private val creditEnByRe = Regex(
+        """(?i)^(produced|written|composed|arranged)\s+by\s+\S""")
+
+    fun isCreditLine(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return true
+        if (creditColonRe.containsMatchIn(t)) return true
+        if (creditEnRe.containsMatchIn(t)) return true
+        if (creditEnByRe.containsMatchIn(t)) return true
+        // 无冒号的「作词 xxx」短行也算制作行；带句号的长句是正文不误杀
+        if (!t.contains('。') && !t.contains('！') && !t.contains('？') &&
+            creditSpaceRe.matches(t)) return true
+        // 纯音乐标记行不算正文
+        if (t.contains("纯音乐") && t.length <= 30) return true
+        if (t.equals("instrumental", true)) return true
+        return false
+    }
+
+    // 正文判定：去掉制作行后至少 3 行、有效字数至少 12，才算有歌词
+    fun hasBody(lines: List<LyricLine>): Boolean {
+        val body = lines.filter { !isCreditLine(it.text) }
+        if (body.size < 3) return false
+        val chars = body.sumOf { line -> line.text.count { it.isLetterOrDigit() } }
+        return chars >= 12
+    }
+
+    // 同一平台多个版本（逐字/普通）时优先有正文的；都没有正文时回
+    // 第一个非空（可能是 credits-only，交给上层换源，不直接显示）
+    private fun pickBest(vararg variants: List<LyricLine>): List<LyricLine> {
+        for (v in variants) if (hasBody(v)) return v
+        for (v in variants) if (v.isNotEmpty()) return v
+        return emptyList()
+    }
+
+    fun fetch(song: Song): List<LyricLine> = fetchChecked(song, 20000) ?: emptyList()
+
+    // 返回 null = 请求失败（断网/接口拒），与「请求成功但没歌词」区分，
+    // 负缓存只记后者，免得断网一次 7 天没歌词
+    private fun fetchChecked(song: Song, timeoutMs: Int): List<LyricLine>? {
         val cookie = PlatformAPI.cookie(song.platform)
         return try {
             when (song.source) {
                 "wy" -> {
                     val obj = Http.json(
                         "https://music.163.com/api/song/lyric?id=${song.rawId}&lv=1&kv=1&tv=-1&yv=1",
-                        cookie, "https://music.163.com/")
-                    // 有逐字 YRC 就用逐字（句首+逐字都准），没有回退普通 LRC
-                    val yrc = parseLRC(obj.dict("yrc").str("lyric"))
-                    if (yrc.isNotEmpty()) yrc
-                    else parseLRC(obj.dict("lrc").str("lyric"))
+                        cookie, "https://music.163.com/", timeoutMs = timeoutMs)
+                    // 逐字 YRC 优先，但 YRC 只有制作信息、正文在 LRC 时要用 LRC
+                    pickBest(parseLRC(obj.dict("yrc").str("lyric")),
+                        parseLRC(obj.dict("lrc").str("lyric")))
                 }
                 "tx" -> {
                     val obj = Http.json(
                         "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=${song.rawId}&format=json&nobase64=1&g_tk=5381",
-                        cookie, "https://y.qq.com/")
-                    parseLRC(obj.str("lyric"))
+                        cookie, "https://y.qq.com/", timeoutMs = timeoutMs)
+                    pickBest(parseLRC(obj.str("qrc")), parseLRC(obj.str("lyric")))
                 }
                 "kg" -> {
                     val kw = qEnc("${song.artist} - ${song.title}")
                     val ms = (song.durationSec * 1000).toInt()
                     val r = Http.request(
-                        "https://m.kugou.com/app/i/krc.php?cmd=100&keyword=$kw&hash=${song.hash}&timelength=$ms")
+                        "https://m.kugou.com/app/i/krc.php?cmd=100&keyword=$kw&hash=${song.hash}&timelength=$ms",
+                        timeoutMs = timeoutMs)
                     parseLRC(r.text)
                 }
                 "qs" -> {
@@ -714,41 +761,257 @@ object LyricsAPI {
                     var text = obj.str("lyric")
                     if (text.isEmpty()) text = obj.dict("lyric_info").str("lyric")
                     val parsed = if (text.isNotEmpty()) parseLRC(text) else emptyList()
-                    if (parsed.isNotEmpty()) parsed else {
-                        // sentences 的 start_time/end_time 是毫秒（旧版 >10000 才除
-                        // 1000，前 10 秒的句子被当成几千秒，整段跟不上）；带小数
-                        // 的才是秒。旧版还没排序，indexOfLast 假设有序也会错位。
-                        fun secOf(d: JSONObject, vararg keys: String): Double {
-                            for (k in keys) {
-                                if (!d.has(k)) continue
-                                val v = d.optDouble(k, Double.NaN)
-                                if (v.isNaN() || v < 0) continue
-                                return if (v == v.toLong().toDouble()) v / 1000.0 else v
-                            }
-                            return -1.0
+                    // sentences 的 start_time/end_time 是毫秒（旧版 >10000 才除
+                    // 1000，前 10 秒的句子被当成几千秒，整段跟不上）；带小数
+                    // 的才是秒。旧版还没排序，indexOfLast 假设有序也会错位。
+                    fun secOf(d: JSONObject, vararg keys: String): Double {
+                        for (k in keys) {
+                            if (!d.has(k)) continue
+                            val v = d.optDouble(k, Double.NaN)
+                            if (v.isNaN() || v < 0) continue
+                            return if (v == v.toLong().toDouble()) v / 1000.0 else v
                         }
-                        val lines = obj.dicts("sentences").mapNotNull { d ->
-                            val t = decodeEntities(
-                                d.str("text").ifEmpty { d.str("sentence") }).trim()
-                            val start = secOf(d, "start_time", "startTime", "start")
-                            if (t.isEmpty() || start < 0) null else {
-                                val end = secOf(d, "end_time", "endTime", "end")
-                                val words = d.dicts("words").mapNotNull { w ->
-                                    val wt = decodeEntities(w.str("text")
-                                        .ifEmpty { w.str("word") })
-                                    val ws = secOf(w, "start_time", "startTime", "start")
-                                    val we = secOf(w, "end_time", "endTime", "end")
-                                    if (wt.isEmpty() || ws < 0) null
-                                    else LyricWord(ws, if (we > ws) we else 0.0, wt)
-                                }
-                                LyricLine(start, t, if (end > start) end else 0.0, words)
+                        return -1.0
+                    }
+                    var sentenceObjs = obj.dicts("sentences")
+                    if (sentenceObjs.isEmpty())
+                        sentenceObjs = obj.dict("lyric_info").dicts("sentences")
+                    val sentenceLines = finish(sentenceObjs.mapNotNull { d ->
+                        val t = decodeEntities(
+                            d.str("text").ifEmpty { d.str("sentence") }).trim()
+                        val start = secOf(d, "start_time", "startTime", "start")
+                        if (t.isEmpty() || start < 0) null else {
+                            val end = secOf(d, "end_time", "endTime", "end")
+                            val words = d.dicts("words").mapNotNull { w ->
+                                val wt = decodeEntities(w.str("text")
+                                    .ifEmpty { w.str("word") })
+                                val ws = secOf(w, "start_time", "startTime", "start")
+                                val we = secOf(w, "end_time", "endTime", "end")
+                                if (wt.isEmpty() || ws < 0) null
+                                else LyricWord(ws, if (we > ws) we else 0.0, wt)
                             }
+                            LyricLine(start, t, if (end > start) end else 0.0, words)
                         }
-                        finish(lines)
+                    })
+                    pickBest(parsed, sentenceLines)
+                }
+                else -> emptyList()
+            }
+        } catch (e: Exception) { null }
+    }
+
+    // ---- 换源补抓：本平台空/credits-only 时去其他平台搜同名同歌手 ----
+    data class FallbackResult(
+        val lines: List<LyricLine>,
+        val fromFallback: Boolean,  // 歌词来自其他平台（要持久缓存）
+        val exhausted: Boolean,     // false = 中途切歌放弃，结果不完整不缓存
+        val anyResponse: Boolean    // 至少一个平台请求成功（负缓存门槛）
+    )
+
+    private fun platformName(source: String): String = when (source) {
+        "wy" -> "网易云"
+        "tx" -> "QQ音乐"
+        "kg" -> "酷狗"
+        else -> "汽水"
+    }
+
+    private fun idStr(d: JSONObject, key: String): String =
+        d.str(key).removeSuffix(".0")
+
+    // 各平台公开搜索（带已登录 cookie，没有也能搜）；null = 请求失败。
+    // 汽水 PC 搜索需签名 header、无已验证接口，不作补抓目标；汽水歌曲
+    // 本身 credits-only 时由这里换到网易云/QQ/酷狗。
+    private fun searchCandidates(source: String, keyword: String): List<Song>? {
+        val platform = platformName(source)
+        val cookie = PlatformAPI.cookie(platform)
+        val kw = qEnc(keyword)
+        return try {
+            when (source) {
+                "wy" -> {
+                    val obj = Http.json(
+                        "https://music.163.com/api/cloudsearch/pc?s=$kw&type=1&offset=0&limit=20",
+                        cookie, "https://music.163.com/", timeoutMs = 8000)
+                    obj.dict("result").dicts("songs").mapNotNull { d ->
+                        val id = idStr(d, "id")
+                        if (id.isEmpty() || id == "0") null else {
+                            val al = if (d.has("al")) d.dict("al") else d.dict("album")
+                            val durMs = if (d.intVal("dt") > 0) d.intVal("dt")
+                                        else d.intVal("duration")
+                            Song(id = "wy$id", title = d.str("name"),
+                                artist = (if (d.has("ar")) d.dicts("ar")
+                                          else d.dicts("artists"))
+                                    .joinToString("/") { it.str("name") },
+                                album = al.str("name"),
+                                colors = PlatformAPI.colors(platform),
+                                platform = platform, source = "wy", rawId = id,
+                                durationSec = durMs / 1000.0)
+                        }
+                    }
+                }
+                "tx" -> {
+                    val obj = Http.json(
+                        "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?ct=24&qqmusic_ver=1298&new_json=1&remoteplace=txt.yqq.song&t=0&aggr=1&cr=1&catZhida=1&lossless=0&flag_qc=0&p=1&n=20&w=$kw&g_tk=5381&format=json&inCharset=utf8&outCharset=utf-8&platform=yqq.json&needNewCode=0",
+                        cookie, "https://y.qq.com/", timeoutMs = 8000)
+                    obj.dict("data").dict("song").dicts("list").mapNotNull { d ->
+                        val mid = d.str("mid").ifEmpty { d.str("songmid") }
+                        if (mid.isEmpty()) null else Song(
+                            id = "tx$mid",
+                            title = d.str("name").ifEmpty { d.str("songname") }
+                                .ifEmpty { d.str("title") },
+                            artist = d.dicts("singer").joinToString("/") { it.str("name") },
+                            album = d.dict("album").str("name")
+                                .ifEmpty { d.str("albumname") },
+                            colors = PlatformAPI.colors(platform),
+                            platform = platform, source = "tx", rawId = mid,
+                            hash = d.dict("file").str("media_mid")
+                                .ifEmpty { d.str("media_mid") },
+                            durationSec = d.intVal("interval").toDouble())
+                    }
+                }
+                "kg" -> {
+                    val obj = Http.json(
+                        "https://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=$kw&page=1&pagesize=20&showtype=1",
+                        cookie, "http://m.kugou.com/", timeoutMs = 8000)
+                    obj.dict("data").dicts("info").mapNotNull { d ->
+                        val hash = d.str("hash").ifEmpty { d.str("Hash") }
+                        if (hash.isEmpty()) null else {
+                            val dur = d.intVal("duration")
+                            Song(id = "kg$hash",
+                                title = d.str("songname").ifEmpty { d.str("filename") },
+                                artist = d.str("singername")
+                                    .ifEmpty { d.str("author_name") },
+                                album = d.str("album_name")
+                                    .ifEmpty { d.str("albumname") },
+                                colors = PlatformAPI.colors(platform),
+                                platform = platform, source = "kg",
+                                rawId = idStr(d, "album_audio_id")
+                                    .ifEmpty { idStr(d, "audio_id") },
+                                hash = hash,
+                                durationSec = if (dur > 10000) dur / 1000.0
+                                              else dur.toDouble())
+                        }
                     }
                 }
                 else -> emptyList()
             }
-        } catch (e: Exception) { emptyList() }
+        } catch (e: Exception) { null }
+    }
+
+    private fun normalizeName(s: String): String =
+        s.lowercase().filter { it.isLetterOrDigit() }
+
+    // 核心歌名：剥 feat、尾部括号（Live/伴奏/Remix）和 " - xxx" 后缀
+    private fun coreTitle(s: String): String {
+        var t = Regex("""(?i)[\s\-–—]*(feat\.?|ft\.?)\s+.*$""").replace(s.trim(), "")
+        var prev: String
+        do {
+            prev = t
+            t = Regex("""[\s\-–—]*[\(\[（【][^\)\]）】]*[\)\]）】]\s*$""")
+                .replace(t, "").trim()
+        } while (t != prev)
+        val dash = t.indexOf(" - ")
+        if (dash > 0) t = t.substring(0, dash).trim()
+        return normalizeName(t)
+    }
+
+    private fun artistTokens(s: String): List<String> =
+        s.split(Regex("""[/、,&，;；+]|(?i)\bfeat\.?\b|\bft\.?\b"""))
+            .map { normalizeName(it) }.filter { it.isNotEmpty() }
+
+    // 歌名+歌手+时长三重校验防串歌，null = 不合格；合格按分排序，
+    // 时长越接近分越高。effectiveDurationSec 用实际音频时长（比平台
+    // 标注更贴正在播的版本），拿不到时退回平台标注。
+    private fun matchScore(song: Song, cand: Song,
+                           effectiveDurationSec: Double): Int? {
+        val tFull = normalizeName(song.title)
+        val cFull = normalizeName(cand.title)
+        if (tFull.isEmpty() || cFull.isEmpty()) return null
+        val core = coreTitle(song.title)
+        val titleScore = when {
+            tFull == cFull -> 100
+            core.isNotEmpty() && core == coreTitle(cand.title) -> 85
+            (tFull.contains(cFull) || cFull.contains(tFull)) &&
+                minOf(tFull.length, cFull.length) >= 2 &&
+                minOf(tFull.length, cFull.length).toDouble() /
+                    maxOf(tFull.length, cFull.length) >= 0.6 -> 60
+            else -> return null
+        }
+        val aTokens = artistTokens(song.artist)
+        val cTokens = artistTokens(cand.artist)
+        val artistScore = when {
+            aTokens.isEmpty() || cTokens.isEmpty() -> 40
+            aTokens.any { a -> cTokens.any { c ->
+                a == c || (minOf(a.length, c.length) >= 2 &&
+                    (a.contains(c) || c.contains(a)))
+            } } -> 100
+            else -> 0
+        }
+        val durDiff = if (effectiveDurationSec > 0 && cand.durationSec > 0)
+            kotlin.math.abs(effectiveDurationSec - cand.durationSec) else -1.0
+        if (durDiff > 15) return null
+        val durScore = when {
+            durDiff < 0 -> 40
+            durDiff <= 2 -> 100
+            durDiff <= 5 -> 80
+            durDiff <= 10 -> 55
+            else -> 30
+        }
+        // 歌手对不上只放行「歌名全等+时长差≤2秒」（歌手名异写/中英文名）
+        if (artistScore == 0 && !(titleScore == 100 && durDiff in 0.0..2.0))
+            return null
+        // 歌名只是包含关系时要求歌手对上且时长差≤5秒
+        if (titleScore == 60 && !(artistScore == 100 && durDiff in 0.0..5.0))
+            return null
+        val albumBonus = if (song.album.isNotBlank() &&
+            normalizeName(song.album) == normalizeName(cand.album)) 30 else 0
+        return titleScore * 3 + artistScore * 2 + durScore * 2 + albumBonus
+    }
+
+    // 本平台有正文直接用；空/credits-only 按 网易云→QQ→酷狗 顺序换源
+    // （跳过本平台），每平台试匹配分最高的 3 个候选，第一个有正文的胜出。
+    // 补抓歌词与本平台歌词走同一解析（offset/逐字已在 parseLRC 烘好），
+    // 上层 setLyricBase 的时长比缩放/自动校准口径不变。
+    fun fetchWithFallback(song: Song, effectiveDurationSec: Double,
+                          shouldContinue: () -> Boolean = { true },
+                          onStage: (String) -> Unit = {}): FallbackResult {
+        val own = fetchChecked(song, 12000)
+        if (own != null && hasBody(own))
+            return FallbackResult(own, false, true, true)
+        var anyResponse = own != null
+        val effDur = if (effectiveDurationSec > 30) effectiveDurationSec
+                     else song.durationSec
+        onStage("本平台无正文歌词，换源补抓中…")
+        for (source in listOf("wy", "tx", "kg")) {
+            if (source == song.source) continue
+            if (!shouldContinue())
+                return FallbackResult(emptyList(), false, false, anyResponse)
+            val keywords = mutableListOf<String>()
+            val kw1 = listOf(song.title, song.artist)
+                .filter { it.isNotBlank() }.joinToString(" ")
+            if (kw1.isNotBlank()) keywords.add(kw1)
+            // 歌手名异写可能让「歌名+歌手」搜不到合格候选，再用纯歌名搜一次
+            if (song.title.isNotBlank() && song.title != kw1)
+                keywords.add(song.title)
+            for (kw in keywords) {
+                if (!shouldContinue())
+                    return FallbackResult(emptyList(), false, false, anyResponse)
+                val found = searchCandidates(source, kw) ?: continue
+                anyResponse = true
+                val ranked = found.mapNotNull { cand ->
+                    matchScore(song, cand, effDur)?.let { cand to it }
+                }.sortedByDescending { it.second }.take(3)
+                if (ranked.isEmpty()) continue
+                for ((cand, _) in ranked) {
+                    if (!shouldContinue())
+                        return FallbackResult(emptyList(), false, false, anyResponse)
+                    val lines = fetchChecked(cand, 8000)
+                    if (lines != null) anyResponse = true
+                    if (lines != null && hasBody(lines))
+                        return FallbackResult(lines, true, true, true)
+                }
+                break
+            }
+        }
+        return FallbackResult(emptyList(), false, true, anyResponse)
     }
 }

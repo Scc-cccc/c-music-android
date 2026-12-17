@@ -968,18 +968,143 @@ object Player {
         } catch (e: Exception) { }
     }
 
+    // 补抓歌词持久缓存：换源/音源脚本补到的正文按歌曲 id 存 Prefs，
+    // 下次直接用不再换源；补不到记负缓存 7 天过期（防永久无歌词，
+    // 平台日后补上歌词能自动恢复）。本平台自有歌词不进这个缓存。
+    private val lyricFallbackLock = Any()
+
+    private fun readLyricFallbackCache(songId: String): List<LyricLine>? {
+        return synchronized(lyricFallbackLock) {
+            try {
+                val raw = Prefs.getString("lyricFallbackCacheV1")
+                if (raw.isEmpty()) return@synchronized null
+                val obj = JSONObject(raw)
+                val entry = obj.optJSONObject(songId) ?: return@synchronized null
+                val neg = entry.optBoolean("neg", false)
+                val at = entry.optLong("t", 0L)
+                if (neg) {
+                    if (System.currentTimeMillis() - at > 7L * 24 * 3600 * 1000) {
+                        obj.remove(songId)
+                        Prefs.putString("lyricFallbackCacheV1", obj.toString())
+                        return@synchronized null
+                    }
+                    return@synchronized emptyList()
+                }
+                val arr = entry.optJSONArray("lines") ?: return@synchronized null
+                val lines = mutableListOf<LyricLine>()
+                for (i in 0 until arr.length()) {
+                    val d = arr.optJSONObject(i) ?: continue
+                    val words = mutableListOf<LyricWord>()
+                    val warr = d.optJSONArray("w")
+                    if (warr != null) for (j in 0 until warr.length()) {
+                        val w = warr.optJSONArray(j) ?: continue
+                        words.add(LyricWord(w.optDouble(0), w.optDouble(1),
+                            w.optString(2)))
+                    }
+                    lines.add(LyricLine(d.optDouble("time"), d.optString("text"),
+                        d.optDouble("end"), words))
+                }
+                if (lines.isEmpty()) null else lines
+            } catch (e: Exception) { null }
+        }
+    }
+
+    private fun writeLyricFallbackCache(songId: String, lines: List<LyricLine>) {
+        synchronized(lyricFallbackLock) {
+            try {
+                val raw = Prefs.getString("lyricFallbackCacheV1")
+                val obj = if (raw.isEmpty()) JSONObject() else JSONObject(raw)
+                val entry = JSONObject().apply {
+                    put("t", System.currentTimeMillis())
+                    put("neg", lines.isEmpty())
+                    if (lines.isNotEmpty()) put("lines", JSONArray().apply {
+                        for (line in lines) put(JSONObject().apply {
+                            put("time", line.time); put("text", line.text)
+                            put("end", line.end)
+                            if (line.words.isNotEmpty()) put("w", JSONArray().apply {
+                                for (w in line.words) put(JSONArray().apply {
+                                    put(w.start); put(w.end); put(w.text)
+                                })
+                            })
+                        })
+                    })
+                }
+                obj.put(songId, entry)
+                // 上限 100 首，超了丢最旧的（按写入时间）
+                while (obj.length() > 100) {
+                    var oldestKey: String? = null
+                    var oldestAt = Long.MAX_VALUE
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val at = obj.optJSONObject(k)?.optLong("t", 0L) ?: 0L
+                        if (at < oldestAt) { oldestAt = at; oldestKey = k }
+                    }
+                    val drop = oldestKey ?: break
+                    obj.remove(drop)
+                }
+                Prefs.putString("lyricFallbackCacheV1", obj.toString())
+            } catch (e: Exception) { }
+        }
+    }
+
     private fun loadLyrics(cur: Song) {
-        val cached = lyricCache[cur.id]
+        val cached = synchronized(lyricFallbackLock) { lyricCache[cur.id] }
         if (cached != null) {
             setLyricBase(cached)
             lyricMsg = if (cached.isEmpty()) "暂无歌词" else ""
             return
         }
+        val persisted = readLyricFallbackCache(cur.id)
+        if (persisted != null) {
+            synchronized(lyricFallbackLock) { lyricCache[cur.id] = persisted }
+            setLyricBase(persisted)
+            lyricMsg = if (persisted.isEmpty()) "暂无歌词" else ""
+            return
+        }
         setLyricBase(emptyList())
         lyricMsg = "歌词加载中…"
         io.execute {
-            val lines = LyricsAPI.fetch(cur)
-            lyricCache[cur.id] = lines
+            // 本平台空/只有制作信息 -> 换其他平台补抓（歌名+歌手+时长
+            // 校验防串歌）-> 还没有再问音源脚本 lyric -> 都没有暂无歌词，
+            // 不滚动显示制作信息。补抓歌词与本平台同一时间轴口径：
+            // offset/逐字在解析时烘好，下面 setLyricBase 的时长比缩放
+            // 与自动校准叠加顺序不变。
+            val res = LyricsAPI.fetchWithFallback(cur, duration,
+                shouldContinue = { song?.id == cur.id },
+                onStage = { stage ->
+                    main.post {
+                        if (song?.id == cur.id && lyricLines.isEmpty()) {
+                            lyricMsg = stage
+                            notifyChange()
+                        }
+                    }
+                })
+            var lines = res.lines
+            var fromFallback = res.fromFallback
+            if (lines.isEmpty() && res.exhausted && song?.id == cur.id) {
+                val enabled = sources.filter {
+                    val parts = it.split("|"); parts.size < 4 || parts[3] != "0"
+                }
+                val scriptText = if (enabled.isEmpty() || !::appCtx.isInitialized)
+                    null else try {
+                        SourceEngine.fetchLyric(appCtx, cur, enabled)
+                    } catch (e: Exception) { null }
+                if (!scriptText.isNullOrBlank()) {
+                    val scriptLines = LyricsAPI.parseLRC(scriptText)
+                    if (LyricsAPI.hasBody(scriptLines)) {
+                        lines = scriptLines
+                        fromFallback = true
+                    }
+                }
+            }
+            // 中途切歌放弃的不完整结果不缓存；全请求失败（断网）也不记
+            // 负缓存，下次播放重试。补抓成功/确认无歌词才写持久缓存。
+            if (res.exhausted && (lines.isNotEmpty() || res.anyResponse)) {
+                synchronized(lyricFallbackLock) { lyricCache[cur.id] = lines }
+                if (fromFallback || lines.isEmpty())
+                    writeLyricFallbackCache(cur.id, lines)
+            }
             main.post {
                 if (song?.id == cur.id) {
                     setLyricBase(lines)

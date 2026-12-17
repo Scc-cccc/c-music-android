@@ -215,13 +215,7 @@ object SourceEngine {
             if (parts.size >= 4 && parts[3] == "0") continue
             val name = parts[0]; val link = parts[1]
             try {
-                if (loadedLink != link) {
-                    val script = SourceDownload.fetch(link)
-                    when (val r = load(ctx, script, name)) {
-                        is LoadResult.Success -> loadedLink = link
-                        is LoadResult.Failure -> throw APIError(r.msg)
-                    }
-                }
+                ensureLoaded(ctx, name, link)
                 var ladder = listOf("flac", "320k", "128k")
                 val idx = ladder.indexOf(quality)
                 if (idx >= 0) ladder = ladder.drop(idx)
@@ -245,26 +239,37 @@ object SourceEngine {
         throw APIError(lastErr.ifEmpty { "音源没返回链接" })
     }
 
-    private fun callHandler(ctx: Context, song: Song, quality: String, timeoutSec: Int): String {
-        val info = JSONObject().apply {
-            put("id", song.rawId); put("songmid", song.rawId); put("hash", song.hash)
-            put("media_mid", song.hash); put("rid", song.rawId); put("copyrightId", song.rawId)
-            put("name", song.title); put("title", song.title)
-            put("singer", song.artist); put("artist", song.artist)
-            put("albumName", song.album); put("album", song.album); put("albumId", "")
-            put("source", song.source)
-            put("interval", if (song.durationSec > 0)
-                "%d:%02d".format((song.durationSec / 60).toInt(), (song.durationSec % 60).toInt()) else "")
-            put("img", song.img); put("picUrl", song.img)
-            put("types", org.json.JSONArray().apply {
-                for (t in listOf("flac", "320k", "128k"))
-                    put(JSONObject().apply { put("type", t); put("size", "") })
-            })
-            put("_types", JSONObject().apply {
-                for (t in listOf("flac", "320k", "128k"))
-                    put(t, JSONObject().apply { put("size", "") })
-            })
+    private fun ensureLoaded(ctx: Context, name: String, link: String) {
+        if (loadedLink == link) return
+        val script = SourceDownload.fetch(link)
+        when (val r = load(ctx, script, name)) {
+            is LoadResult.Success -> loadedLink = link
+            is LoadResult.Failure -> throw APIError(r.msg)
         }
+    }
+
+    private fun musicInfoJson(song: Song): JSONObject = JSONObject().apply {
+        put("id", song.rawId); put("songmid", song.rawId); put("hash", song.hash)
+        put("media_mid", song.hash); put("rid", song.rawId); put("copyrightId", song.rawId)
+        put("name", song.title); put("title", song.title)
+        put("singer", song.artist); put("artist", song.artist)
+        put("albumName", song.album); put("album", song.album); put("albumId", "")
+        put("source", song.source)
+        put("interval", if (song.durationSec > 0)
+            "%d:%02d".format((song.durationSec / 60).toInt(), (song.durationSec % 60).toInt()) else "")
+        put("img", song.img); put("picUrl", song.img)
+        put("types", org.json.JSONArray().apply {
+            for (t in listOf("flac", "320k", "128k"))
+                put(JSONObject().apply { put("type", t); put("size", "") })
+        })
+        put("_types", JSONObject().apply {
+            for (t in listOf("flac", "320k", "128k"))
+                put(t, JSONObject().apply { put("size", "") })
+        })
+    }
+
+    private fun callHandler(ctx: Context, song: Song, quality: String, timeoutSec: Int): String {
+        val info = musicInfoJson(song)
         val cbName = "__nativeDone${seq.incrementAndGet()}"
         val latch = CountDownLatch(1)
         var resultUrl: String? = null
@@ -303,6 +308,68 @@ object SourceEngine {
         }
         resultUrl?.let { return it }
         throw APIError(resultErr ?: "音源没返回链接")
+    }
+
+    // lx 音源歌词能力：平台都补不到正文时，按 action='lyric' 问脚本。
+    // 多数脚本只实现 musicUrl、会直接抛错或不回，单个限时 10 秒、
+    // 最多试前 3 个启用音源，拿不到返回 null 不阻塞「暂无歌词」。
+    fun fetchLyric(ctx: Context, song: Song, sources: List<String>): String? {
+        var tried = 0
+        for (entry in sources) {
+            if (tried >= 3) break
+            val parts = entry.split("|")
+            if (parts.size < 2) continue
+            if (parts.size >= 4 && parts[3] == "0") continue
+            tried++
+            try {
+                ensureLoaded(ctx, parts[0], parts[1])
+                val text = callLyricHandler(ctx, song, 10)
+                if (text.isNotBlank()) return text
+            } catch (e: Exception) { }
+        }
+        return null
+    }
+
+    private fun callLyricHandler(ctx: Context, song: Song, timeoutSec: Int): String {
+        val info = musicInfoJson(song)
+        val cbName = "__nativeDone${seq.incrementAndGet()}"
+        val latch = CountDownLatch(1)
+        var resultText: String? = null
+        var resultErr: String? = null
+        synchronized(pending) {
+            pending[cbName] = { err, text ->
+                if (!text.isNullOrEmpty()) resultText = text
+                else resultErr = err ?: "音源没返回歌词"
+                latch.countDown()
+            }
+        }
+        // info 同时带 musicInfo 嵌套和展开字段，两种写法的脚本都能读
+        val js = """
+            (function(){
+              try{
+                var h = __lxHandlers['request'];
+                if(!h){ AndroidBridge.nativeDone('$cbName','音源没有 request 处理器', null); return; }
+                var mi = $info;
+                var inf = {}; for(var k in mi) inf[k] = mi[k]; inf.musicInfo = mi;
+                var r = h({source:'${song.source}', action:'lyric', info:inf});
+                Promise.resolve(r).then(function(u){
+                  if(typeof u === 'string'){ AndroidBridge.nativeDone('$cbName',null, u); }
+                  else if(u && typeof u.lyric === 'string'){ AndroidBridge.nativeDone('$cbName',null, u.lyric); }
+                  else if(u && u.data && typeof u.data.lyric === 'string'){ AndroidBridge.nativeDone('$cbName',null, u.data.lyric); }
+                  else if(u && typeof u.lrc === 'string'){ AndroidBridge.nativeDone('$cbName',null, u.lrc); }
+                  else if(u && typeof u.text === 'string'){ AndroidBridge.nativeDone('$cbName',null, u.text); }
+                  else { AndroidBridge.nativeDone('$cbName','音源没返回歌词', null); }
+                }).catch(function(e){ AndroidBridge.nativeDone('$cbName',String((e && e.message) || e), null); });
+              }catch(e){ AndroidBridge.nativeDone('$cbName',String((e && e.message) || e), null); }
+            })();
+        """.trimIndent()
+        eval(ctx, js)
+        if (!latch.await(timeoutSec.toLong(), TimeUnit.SECONDS)) {
+            synchronized(pending) { pending.remove(cbName) }
+            throw APIError("歌词解析超时（$timeoutSec 秒）")
+        }
+        resultText?.let { return it }
+        throw APIError(resultErr ?: "音源没返回歌词")
     }
 }
 

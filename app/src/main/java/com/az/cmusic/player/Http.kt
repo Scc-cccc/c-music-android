@@ -79,9 +79,10 @@ object Http {
 
     fun json(urlStr: String, cookie: String = "", referer: String = "", ua: String = "",
              method: String = "GET", body: ByteArray? = null,
-             headers: Map<String, String> = emptyMap()): JSONObject {
+             headers: Map<String, String> = emptyMap(),
+             timeoutMs: Int = 20000): JSONObject {
         val r = try {
-            request(urlStr, method, cookie, referer, ua, body, headers)
+            request(urlStr, method, cookie, referer, ua, body, headers, timeoutMs)
         } catch (e: APIError) { throw e }
         catch (e: Exception) { throw APIError("网络失败：${e.message}") }
         var text = r.text
