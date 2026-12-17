@@ -450,27 +450,236 @@ object PlatformAPI {
 }
 
 object LyricsAPI {
+    // 统一歌词解析（与 iOS 一致）。修掉旧版对不上的来源：
+    // 1) [offset:+/-ms] 旧版直接忽略，整首平移；按 LRC 约定正值提前：
+    //    有效时间 = 标签时间 - offset/1000，下限 0，offset 可出现在任意行、最后一个生效。
+    // 2) 时间戳格式旧版只认 [mm:ss.xx] 两段：[mm:ss:xx]（QQ/酷狗冒号百分秒）、
+    //    [hh:mm:ss.xx]、[mm:ss] 整行被丢，段落就缺句跟不上。现在全认，
+    //    小数按位数缩放（.5=500ms、.05=50ms、.005=5ms），整数毫秒运算不丢精度。
+    // 3) 逐字歌词：增强 LRC 的 <mm:ss.xx>字、酷狗 KRC 的 <off,dur,0>字、
+    //    QQ QRC 的 字(start,dur)、网易 YRC 的 (start,dur,0)字，旧版把标签
+    //    原样显示且句首取不到。现在剥标签、留逐字起止时间供句内染色。
+    // 4) 空文本时间行（间奏标记）旧版丢弃，上一句一直高亮到下一句；
+    //    现在用作上一句句尾。行首空格/BOM、HTML 实体也一并处理。
+    private val offsetRe = Regex("""(?i)\[offset:\s*([+-]?\d+(?:\.\d+)?)\s*]""")
+    private val wordTagRe = Regex("""<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>""")
+    private val krcWordRe = Regex("""<(\d+),(\d+)(?:,\d+)?>""")
+    private val yrcWordRe = Regex("""\((\d+),(\d+),\d+\)""")
+    private val qrcWordRe = Regex("""\((\d+),(\d+)\)""")
+
+    private fun fracMs(frac: String?): Long {
+        if (frac.isNullOrEmpty()) return 0
+        val f = if (frac.length > 3) frac.substring(0, 3) else frac
+        return f.toLong() * when (f.length) { 1 -> 100; 2 -> 10; else -> 1 }
+    }
+
+    // 单个时间标签内容 -> 毫秒；认不出返回 null（元数据标签 ti/ar/al 等）
+    private fun tagMs(tag: String): Long? {
+        val t = tag.trim()
+        // [startMs,durMs] 逐字行首（KRC/QRC/YRC），句首取 startMs
+        if (t.contains(',')) {
+            val parts = t.split(',')
+            if (parts.size == 2) {
+                val a = parts[0].trim().toLongOrNull()
+                val b = parts[1].trim().toLongOrNull()
+                if (a != null && b != null) return a
+            }
+            return null
+        }
+        val parts = t.split(':')
+        return when (parts.size) {
+            2 -> { // mm:ss[.xx]
+                val m = parts[0].toLongOrNull() ?: return null
+                val secParts = parts[1].split('.')
+                if (secParts.size > 2) return null
+                val sec = secParts[0].toLongOrNull() ?: return null
+                if (secParts.size == 2 && secParts[1].any { !it.isDigit() }) return null
+                (m * 60 + sec) * 1000 + fracMs(secParts.getOrNull(1))
+            }
+            3 -> {
+                if (parts[2].contains('.')) { // hh:mm:ss.xx
+                    val h = parts[0].toLongOrNull() ?: return null
+                    val m = parts[1].toLongOrNull() ?: return null
+                    val secParts = parts[2].split('.')
+                    if (secParts.size != 2) return null
+                    val sec = secParts[0].toLongOrNull() ?: return null
+                    if (secParts[1].any { !it.isDigit() }) return null
+                    ((h * 60 + m) * 60 + sec) * 1000 + fracMs(secParts[1])
+                } else { // mm:ss:xx 冒号百分秒（QQ/酷狗）
+                    val m = parts[0].toLongOrNull() ?: return null
+                    val sec = parts[1].toLongOrNull() ?: return null
+                    if (parts[2].any { !it.isDigit() }) return null
+                    (m * 60 + sec) * 1000 + fracMs(parts[2])
+                }
+            }
+            else -> null
+        }
+    }
+
+    private fun decodeEntities(s: String): String {
+        if (!s.contains('&')) return s
+        var out = s.replace("&nbsp;", " ").replace("&apos;", "'")
+            .replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">")
+        out = Regex("""&#(\d+);""").replace(out) {
+            it.groupValues[1].toIntOrNull()?.let { c -> c.toChar().toString() } ?: it.value
+        }
+        out = Regex("""&#x([0-9a-fA-F]+);""").replace(out) {
+            it.groupValues[1].toIntOrNull(16)?.let { c -> c.toChar().toString() } ?: it.value
+        }
+        return out.replace("&amp;", "&")
+    }
+
+    // 从一行正文里剥逐字标签，返回 (纯文本, 逐字表)；无逐字标签时逐字表为空。
+    // lineStartMs 供 KRC 相对偏移换算；shiftSec 为 offset 平移（秒，正值提前已取负）
+    private fun stripWords(body: String, lineStartMs: Long,
+                           shiftSec: Double): Pair<String, List<LyricWord>> {
+        val words = mutableListOf<LyricWord>()
+        fun addWord(startSec: Double, durSec: Double, text: String) {
+            if (text.isEmpty()) return
+            val st = maxOf(0.0, startSec + shiftSec)
+            words.add(LyricWord(st, if (durSec > 0) st + durSec else 0.0, text))
+        }
+        when {
+            krcWordRe.containsMatchIn(body) -> { // <offMs,durMs,0>字
+                val sb = StringBuilder()
+                var last = 0
+                for (m in krcWordRe.findAll(body)) {
+                    sb.append(body.substring(last, m.range.first))
+                    val segStart = sb.length
+                    // 字文本在标签之后、下一个标签之前，下轮循环时补；先记时间占位
+                    addWord((lineStartMs + m.groupValues[1].toLong()) / 1000.0,
+                        m.groupValues[2].toLong() / 1000.0, "\u0001$segStart")
+                    last = m.range.last + 1
+                }
+                sb.append(body.substring(last))
+                val text = sb.toString()
+                // 占位换成真实字文本：按出现顺序切分纯文本
+                val starts = words.map { it.text.substring(1).toInt() }
+                val fixed = words.mapIndexed { i, w ->
+                    val from = starts[i]
+                    val to = if (i + 1 < starts.size) starts[i + 1] else text.length
+                    LyricWord(w.start, w.end, text.substring(from, maxOf(from, to)))
+                }.filter { it.text.isNotEmpty() }
+                return text to fixed
+            }
+            yrcWordRe.containsMatchIn(body) -> { // (startMs,durMs,0)字
+                val sb = StringBuilder()
+                var last = 0
+                var pending: Triple<Double, Double, Int>? = null
+                for (m in yrcWordRe.findAll(body)) {
+                    val before = body.substring(last, m.range.first)
+                    sb.append(before)
+                    pending?.let { (st, dur, from) ->
+                        addWord(st, dur, sb.substring(from))
+                    }
+                    pending = Triple(m.groupValues[1].toLong() / 1000.0,
+                        m.groupValues[2].toLong() / 1000.0, sb.length)
+                    last = m.range.last + 1
+                }
+                sb.append(body.substring(last))
+                pending?.let { (st, dur, from) -> addWord(st, dur, sb.substring(from)) }
+                return sb.toString() to words
+            }
+            qrcWordRe.containsMatchIn(body) &&
+                body.trimEnd().endsWith(')') -> { // 字(startMs,durMs)字(startMs,durMs)
+                val sb = StringBuilder()
+                var last = 0
+                for (m in qrcWordRe.findAll(body)) {
+                    val seg = body.substring(last, m.range.first)
+                    sb.append(seg)
+                    addWord(m.groupValues[1].toLong() / 1000.0,
+                        m.groupValues[2].toLong() / 1000.0, seg)
+                    last = m.range.last + 1
+                }
+                sb.append(body.substring(last))
+                return sb.toString() to words
+            }
+            wordTagRe.containsMatchIn(body) -> { // <mm:ss.xx>字<mm:ss.xx>字
+                val sb = StringBuilder()
+                var last = 0
+                var pending: Pair<Double, Int>? = null
+                for (m in wordTagRe.findAll(body)) {
+                    sb.append(body.substring(last, m.range.first))
+                    pending?.let { (st, from) -> addWord(st, 0.0, sb.substring(from)) }
+                    val ms = (m.groupValues[1].toLong() * 60 +
+                        m.groupValues[2].toLong()) * 1000 + fracMs(m.groupValues[3])
+                    pending = (ms / 1000.0) to sb.length
+                    last = m.range.last + 1
+                }
+                sb.append(body.substring(last))
+                pending?.let { (st, from) -> addWord(st, 0.0, sb.substring(from)) }
+                return sb.toString() to words
+            }
+            else -> return body to emptyList()
+        }
+    }
+
     fun parseLRC(text: String): List<LyricLine> {
+        val clean = text.removePrefix("\uFEFF")
+        // offset 最后一个生效，应用到全部行（含它之前的行）
+        val offsetMs = offsetRe.findAll(clean).lastOrNull()
+            ?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+        val shiftSec = -offsetMs / 1000.0
         val out = mutableListOf<LyricLine>()
-        for (raw in text.split("\n")) {
-            var rest = raw
-            val times = mutableListOf<Double>()
+        val endMarks = mutableListOf<Double>() // 空文本行 = 上一句句尾
+        for (raw in clean.split('\n')) {
+            var rest = raw.trimEnd('\r').trimStart()
+            val timesMs = mutableListOf<Long>()
+            var lineDurMs = 0L
             while (rest.startsWith("[")) {
                 val close = rest.indexOf(']')
                 if (close < 0) break
                 val tag = rest.substring(1, close)
-                val parts = tag.split(":")
-                if (parts.size == 2) {
-                    val m = parts[0].toDoubleOrNull(); val sec = parts[1].toDoubleOrNull()
-                    if (m != null && sec != null) times.add(m * 60 + sec)
+                val ms = tagMs(tag)
+                if (ms != null) {
+                    timesMs.add(ms)
+                    if (tag.contains(',')) lineDurMs =
+                        tag.split(',').getOrNull(1)?.trim()?.toLongOrNull() ?: 0L
                 }
-                rest = rest.substring(close + 1)
+                rest = rest.substring(close + 1).trimStart()
             }
-            val line = rest.trim()
-            if (line.isEmpty() || times.isEmpty()) continue
-            for (t in times) out.add(LyricLine(t, line))
+            if (timesMs.isEmpty()) continue
+            val (plain, words) = stripWords(decodeEntities(rest), timesMs[0], shiftSec)
+            val line = plain.trim()
+            if (line.isEmpty()) {
+                for (t in timesMs) endMarks.add(maxOf(0.0, t / 1000.0 + shiftSec))
+                continue
+            }
+            for (t in timesMs) {
+                val start = maxOf(0.0, t / 1000.0 + shiftSec)
+                val end = if (lineDurMs > 0) start + lineDurMs / 1000.0 else 0.0
+                // 多时间戳共用一行时逐字只对第一个时间戳成立，其余不带逐字
+                out.add(LyricLine(start, line, end,
+                    if (t == timesMs[0]) words else emptyList()))
+            }
         }
-        return out.sortedBy { it.time }
+        return finish(out, endMarks)
+    }
+
+    // 排序、去重、补句尾：句尾 = 已有 end / 空行标记 / 下一句句首（取最小的合理值）
+    fun finish(lines: List<LyricLine>, endMarks: List<Double> = emptyList()): List<LyricLine> {
+        val sorted = lines.sortedBy { it.time }
+            .distinctBy { "${it.time}|${it.text}" }
+        val marks = endMarks.sorted()
+        return sorted.mapIndexed { i, line ->
+            val nextStart = sorted.getOrNull(i + 1)?.time ?: 0.0
+            var end = line.end
+            val mark = marks.firstOrNull { it > line.time + 0.05 }
+            if (mark != null && (end <= line.time || mark < end)) end = mark
+            if (end <= line.time && nextStart > line.time) end = nextStart
+            // 逐字句尾补齐：无 dur 的字以下一字句首为尾，末字以句尾为尾
+            val words = line.words.mapIndexed { j, w ->
+                val wEnd = when {
+                    w.end > w.start -> w.end
+                    j + 1 < line.words.size -> line.words[j + 1].start
+                    end > w.start -> end
+                    else -> w.start + 0.3
+                }
+                if (wEnd == w.end) w else LyricWord(w.start, wEnd, w.text)
+            }
+            if (end == line.end && words === line.words) line
+            else LyricLine(line.time, line.text, end, words)
+        }
     }
 
     fun fetch(song: Song): List<LyricLine> {
@@ -479,9 +688,12 @@ object LyricsAPI {
             when (song.source) {
                 "wy" -> {
                     val obj = Http.json(
-                        "https://music.163.com/api/song/lyric?id=${song.rawId}&lv=1&kv=1&tv=-1",
+                        "https://music.163.com/api/song/lyric?id=${song.rawId}&lv=1&kv=1&tv=-1&yv=1",
                         cookie, "https://music.163.com/")
-                    parseLRC(obj.dict("lrc").str("lyric"))
+                    // 有逐字 YRC 就用逐字（句首+逐字都准），没有回退普通 LRC
+                    val yrc = parseLRC(obj.dict("yrc").str("lyric"))
+                    if (yrc.isNotEmpty()) yrc
+                    else parseLRC(obj.dict("lrc").str("lyric"))
                 }
                 "tx" -> {
                     val obj = Http.json(
@@ -501,16 +713,39 @@ object LyricsAPI {
                         listOf("track_id" to song.rawId), cookie)
                     var text = obj.str("lyric")
                     if (text.isEmpty()) text = obj.dict("lyric_info").str("lyric")
-                    if (text.isEmpty()) {
-                        obj.dicts("sentences").mapNotNull { d ->
-                            val t = d.str("text").ifEmpty { d.str("sentence") }
-                            if (t.isEmpty()) null else {
-                                val start = (if (d.has("start_time")) d.intVal("start_time")
-                                             else d.intVal("startTime")).toDouble()
-                                LyricLine(if (start > 10000) start / 1000 else start, t)
+                    val parsed = if (text.isNotEmpty()) parseLRC(text) else emptyList()
+                    if (parsed.isNotEmpty()) parsed else {
+                        // sentences 的 start_time/end_time 是毫秒（旧版 >10000 才除
+                        // 1000，前 10 秒的句子被当成几千秒，整段跟不上）；带小数
+                        // 的才是秒。旧版还没排序，indexOfLast 假设有序也会错位。
+                        fun secOf(d: JSONObject, vararg keys: String): Double {
+                            for (k in keys) {
+                                if (!d.has(k)) continue
+                                val v = d.optDouble(k, Double.NaN)
+                                if (v.isNaN() || v < 0) continue
+                                return if (v == v.toLong().toDouble()) v / 1000.0 else v
+                            }
+                            return -1.0
+                        }
+                        val lines = obj.dicts("sentences").mapNotNull { d ->
+                            val t = decodeEntities(
+                                d.str("text").ifEmpty { d.str("sentence") }).trim()
+                            val start = secOf(d, "start_time", "startTime", "start")
+                            if (t.isEmpty() || start < 0) null else {
+                                val end = secOf(d, "end_time", "endTime", "end")
+                                val words = d.dicts("words").mapNotNull { w ->
+                                    val wt = decodeEntities(w.str("text")
+                                        .ifEmpty { w.str("word") })
+                                    val ws = secOf(w, "start_time", "startTime", "start")
+                                    val we = secOf(w, "end_time", "endTime", "end")
+                                    if (wt.isEmpty() || ws < 0) null
+                                    else LyricWord(ws, if (we > ws) we else 0.0, wt)
+                                }
+                                LyricLine(start, t, if (end > start) end else 0.0, words)
                             }
                         }
-                    } else parseLRC(text)
+                        finish(lines)
+                    }
                 }
                 else -> emptyList()
             }

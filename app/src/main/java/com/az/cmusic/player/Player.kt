@@ -90,6 +90,15 @@ object Player {
     var floatingLyrics: Boolean
         get() = Prefs.getBool("floatingLyrics", true)
         set(v) { Prefs.putBool("floatingLyrics", v); updateFloating() }
+    // 歌词进度颜色：当前句已唱部分按此色染色，设置里选、存 Prefs
+    val lyricColorOptions = listOf(
+        "绿色" to "30D158", "蓝色" to "0A84FF", "紫色" to "BF5AF2",
+        "粉色" to "FF375F", "橙色" to "FF9F0A", "黄色" to "FFD60A",
+        "青色" to "64D2FF", "红色" to "FF453A", "白色" to "FFFFFF")
+    var lyricProgressColor: String
+        get() = Prefs.getString("lyricProgressColor", "30D158")
+            .ifEmpty { "30D158" }
+        set(v) { Prefs.putString("lyricProgressColor", v); notifyChange() }
     var eqEnabled: Boolean
         get() = Prefs.getBool("eqEnabled", true)
         set(v) { Prefs.putBool("eqEnabled", v); applyEQ() }
@@ -141,6 +150,14 @@ object Player {
     private var interruptedSongId = ""
     private var interruptedPosition = 0.0
     private var pendingSeek: Double? = null
+    // 显示位置锚点：tick 时用 MediaPlayer 位置校准，tick 之间按墙钟插值，
+    // 歌词高亮/染色不被 50ms 步进拖住；seek 后保持目标位置直到播放器
+    // 真正落到目标附近（seek 完成前 currentPosition 还报旧位置，旧版会
+    // 把歌词拽回上一句再跳回来，看着像点击跳转对不上）
+    private var posAnchor = 0.0
+    private var posAnchorAt = 0L
+    private var seekHoldTarget = -1.0
+    private var seekHoldUntil = 0L
     private var wasPlayingBeforeFocusLoss = false
     private var playerDidPlay = false
     private var crossfadeTriggeredFor = ""
@@ -174,7 +191,7 @@ object Player {
         if (bgMode != "default" && bgFile() == null) { bgMode = "default"; bgFileName = "" }
         audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val r = object : Runnable {
-            override fun run() { tick(); main.postDelayed(this, 100) }
+            override fun run() { tick(); main.postDelayed(this, 50) }
         }
         main.post(r)
     }
@@ -199,7 +216,20 @@ object Player {
         if (p != null) {
             try {
                 if (p.duration > 0) duration = p.duration / 1000.0
-                position = p.currentPosition / 1000.0
+                val rawPos = p.currentPosition / 1000.0
+                if (seekHoldTarget >= 0 &&
+                    kotlin.math.abs(rawPos - seekHoldTarget) > 0.35 &&
+                    SystemClock.elapsedRealtime() < seekHoldUntil) {
+                    // seek 还没落点：显示保持在目标处，锚点不被旧位置污染
+                    position = seekHoldTarget
+                    posAnchor = seekHoldTarget
+                    posAnchorAt = SystemClock.elapsedRealtime()
+                } else {
+                    seekHoldTarget = -1.0
+                    position = rawPos
+                    posAnchor = rawPos
+                    posAnchorAt = SystemClock.elapsedRealtime()
+                }
                 if (p.isPlaying) {
                     playerDidPlay = true
                     autoSkipCount = 0
@@ -231,10 +261,64 @@ object Player {
         updateFloatingThrottled()
     }
 
+    // 插值后的显示位置：播放中 = 锚点 + 墙钟流逝，暂停/seek 保持时 = 锚点
+    val positionPrecise: Double
+        get() {
+            if (seekHoldTarget >= 0) return seekHoldTarget
+            if (!playing || posAnchorAt == 0L) return position
+            val est = posAnchor +
+                (SystemClock.elapsedRealtime() - posAnchorAt) / 1000.0
+            val cap = if (duration > 0) duration else est
+            return est.coerceIn(0.0, cap)
+        }
+    val currentLyricIndex: Int
+        get() {
+            val now = positionPrecise
+            var lo = 0; var hi = lyricLines.size - 1; var ans = -1
+            while (lo <= hi) {
+                val mid = (lo + hi) / 2
+                if (lyricLines[mid].time <= now) { ans = mid; lo = mid + 1 }
+                else hi = mid - 1
+            }
+            return ans
+        }
     val currentLyric: String
-        get() = lyricLines.lastOrNull { it.time <= position }?.text ?: ""
+        get() = lyricLines.getOrNull(currentLyricIndex)?.text ?: ""
     val nextLyric: String
-        get() = lyricLines.firstOrNull { it.time > position }?.text ?: ""
+        get() = lyricLines.getOrNull(currentLyricIndex + 1)?.text ?: ""
+
+    // 当前句已唱比例 0..1：有逐字时间按字走（字内按时间插值），
+    // 没有按句内时间比例；句尾取解析补的 end，间奏长间隔封顶 12 秒
+    // 免得一句染半分钟
+    fun lyricLineProgress(index: Int): Double {
+        val line = lyricLines.getOrNull(index) ?: return 0.0
+        val now = positionPrecise
+        if (now <= line.time) return 0.0
+        if (line.words.isNotEmpty()) {
+            val total = line.words.sumOf { it.text.length }
+            if (total > 0) {
+                var sung = 0.0
+                for (w in line.words) {
+                    when {
+                        now >= w.end -> sung += w.text.length
+                        now > w.start -> {
+                            val span = maxOf(w.end - w.start, 0.01)
+                            sung += w.text.length *
+                                ((now - w.start) / span).coerceIn(0.0, 1.0)
+                        }
+                    }
+                }
+                return (sung / total).coerceIn(0.0, 1.0)
+            }
+        }
+        var end = line.end
+        if (end <= line.time) end = lyricLines.getOrNull(index + 1)?.time ?: 0.0
+        if (end <= line.time) end = if (duration > line.time) duration
+                                     else line.time + 4.0
+        end = minOf(end, line.time + 12.0)
+        if (end <= line.time) return 1.0
+        return ((now - line.time) / (end - line.time)).coerceIn(0.0, 1.0)
+    }
 
     fun listenTimeText(): String {
         val s = totalListenSec.toInt()
@@ -373,8 +457,14 @@ object Player {
         val p = mp
         if (p != null && loadedSongId == cur.id) {
             try {
-                if (interruptedSongId == cur.id && abs(position - interruptedPosition) > 2)
-                    p.seekTo((interruptedPosition * 1000).toInt())
+                if (interruptedSongId == cur.id && abs(position - interruptedPosition) > 2) {
+                    preciseSeek(p, interruptedPosition)
+                    position = interruptedPosition
+                    posAnchor = interruptedPosition
+                    posAnchorAt = SystemClock.elapsedRealtime()
+                    seekHoldTarget = interruptedPosition
+                    seekHoldUntil = SystemClock.elapsedRealtime() + 1500
+                }
                 p.start()
                 playing = true
                 msg = ""
@@ -507,12 +597,28 @@ object Player {
         notifyChange()
     }
 
+    // 精确 seek：SEEK_CLOSEST 落到目标帧（旧版 seekTo(int) 落最近同步帧，
+    // 点击歌词常差一两秒）；同时保持显示位置在目标处等播放器落点
+    private fun preciseSeek(p: MediaPlayer, sec: Double) {
+        try {
+            p.seekTo((sec * 1000).toLong(), MediaPlayer.SEEK_CLOSEST)
+        } catch (e: Exception) {
+            try { p.seekTo((sec * 1000).toInt()) } catch (e2: Exception) { }
+        }
+    }
+
     fun seek(sec: Double) {
-        position = sec
+        val target = if (duration > 0) sec.coerceIn(0.0, duration)
+                     else maxOf(0.0, sec)
+        position = target
+        posAnchor = target
+        posAnchorAt = SystemClock.elapsedRealtime()
+        seekHoldTarget = target
+        seekHoldUntil = SystemClock.elapsedRealtime() + 1500
         val p = mp
         if (p != null && loadedSongId == song?.id) {
-            try { p.seekTo((sec * 1000).toInt()) } catch (e: Exception) { pendingSeek = sec }
-        } else pendingSeek = sec
+            try { preciseSeek(p, target) } catch (e: Exception) { pendingSeek = target }
+        } else pendingSeek = target
         notifyChange()
     }
 
@@ -529,6 +635,9 @@ object Player {
         msg = "解析中…"
         duration = cur.durationSec
         position = resumeAt
+        posAnchor = resumeAt
+        posAnchorAt = SystemClock.elapsedRealtime()
+        seekHoldTarget = -1.0
         loadLyrics(cur)
         loadCover(cur)
         notifyChange()
@@ -619,7 +728,7 @@ object Player {
                 duration = p.duration / 1000.0
                 val seekTo = pendingSeek ?: resumeAt
                 pendingSeek = null
-                if (seekTo > 0) p.seekTo((seekTo * 1000).toInt())
+                if (seekTo > 0) { preciseSeek(p, seekTo); position = seekTo; posAnchor = seekTo; posAnchorAt = SystemClock.elapsedRealtime(); seekHoldTarget = seekTo; seekHoldUntil = SystemClock.elapsedRealtime() + 1500 }
                 if (cf > 0 && old != null && old !== p) {
                     finishFade()
                     outgoing = old

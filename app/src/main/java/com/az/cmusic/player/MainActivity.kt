@@ -20,6 +20,9 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -45,6 +48,9 @@ class MainActivity : Activity() {
     private var lyricsBox: LinearLayout? = null
     private var lyricViews: List<TextView> = emptyList()
     private var lastLyricIndex = -2
+    private var lastSungChars = -1
+    private var lastLyricColor = ""
+    private var lastColoredIndex = -1
     private var manualLyricUntil = 0L
     private var wave: WaveProgressView? = null
     private var timeCur: TextView? = null
@@ -508,6 +514,8 @@ class MainActivity : Activity() {
             }.also { box.addView(it) }
         }
         lastLyricIndex = -2
+        lastSungChars = -1
+        lastColoredIndex = -1
         tickHome()
     }
 
@@ -625,14 +633,18 @@ class MainActivity : Activity() {
         wave?.invalidate()
         timeCur?.text = fmtTime(p * Player.duration)
         timeTotal?.text = fmtTime(Player.duration)
-        // 歌词高亮滚动
+        // 歌词高亮滚动 + 当前句句内进度染色：位置用插值后的精确位置，
+        // 当前句按已唱比例把前段染成设置里选的颜色（逐字源按字走），
+        // 其余句保持原样；只在已唱字数/颜色变化时重刷 span，不每帧重排
         val lines = Player.lyricLines
         if (lines.isNotEmpty() && lyricViews.size == lines.size) {
-            val cur = lines.indexOfLast { it.time <= Player.position }
+            val cur = Player.currentLyricIndex
             if (cur != lastLyricIndex) {
                 lastLyricIndex = cur
+                lastSungChars = -1
                 lyricViews.forEachIndexed { i, tv ->
                     val isCur = i == cur
+                    if (i == lastColoredIndex && !isCur) tv.text = lines[i].text
                     tv.textSize = when {
                         isCur && lyricZoom -> 36f
                         isCur -> 24f
@@ -650,6 +662,27 @@ class MainActivity : Activity() {
                         val boxH = lyricsScroll!!.height
                         lyricsScroll!!.smoothScrollTo(0,
                             maxOf(0, target.top - boxH / 2 + target.height / 2))
+                    }
+                }
+            }
+            if (cur >= 0) {
+                val text = lines[cur].text
+                val sung = (Player.lyricLineProgress(cur) * text.length)
+                    .toInt().coerceIn(0, text.length)
+                val colorHex = Player.lyricProgressColor
+                if (sung != lastSungChars || colorHex != lastLyricColor ||
+                    lastColoredIndex != cur) {
+                    lastSungChars = sung
+                    lastLyricColor = colorHex
+                    lastColoredIndex = cur
+                    val tv = lyricViews[cur]
+                    if (sung <= 0) {
+                        tv.text = text
+                    } else {
+                        tv.text = SpannableString(text).apply {
+                            setSpan(ForegroundColorSpan(hexColor(colorHex)),
+                                0, sung, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
                     }
                 }
             }
@@ -2063,6 +2096,66 @@ class MainActivity : Activity() {
         }
     }
 
+    // 歌词进度颜色：标题 + 一排色圆，选中带白圈；点选即保存并立即生效
+    private fun lyricColorRow(): View {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(this@MainActivity, 16f), dp(this@MainActivity, 10f),
+                dp(this@MainActivity, 16f), dp(this@MainActivity, 10f))
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(TextView(this).apply {
+            text = "歌词进度颜色"; textSize = 17f; setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
+        val current = TextView(this).apply {
+            text = Player.lyricColorOptions
+                .firstOrNull { it.second == Player.lyricProgressColor }?.first ?: "绿色"
+            textSize = 17f; setTextColor(Color.parseColor("#8E8E93"))
+        }
+        head.addView(current)
+        wrap.addView(head)
+        val swatches = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(this@MainActivity, 10f), 0, dp(this@MainActivity, 2f))
+        }
+        val dots = mutableListOf<View>()
+        fun styleDots() {
+            dots.forEachIndexed { i, dot ->
+                val hex = Player.lyricColorOptions[i].second
+                val selected = hex == Player.lyricProgressColor
+                dot.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(hexColor(hex))
+                    if (selected) setStroke(dp(this@MainActivity, 3f), Color.WHITE)
+                    else setStroke(dp(this@MainActivity, 1f), 0x40FFFFFF)
+                }
+            }
+        }
+        Player.lyricColorOptions.forEach { (label, hex) ->
+            val dot = View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    dp(this@MainActivity, 28f), dp(this@MainActivity, 28f)).apply {
+                    rightMargin = dp(this@MainActivity, 6f)
+                }
+                setOnClickListener { v ->
+                    haptic(v)
+                    Player.lyricProgressColor = hex
+                    current.text = label
+                    styleDots()
+                }
+            }
+            dots.add(dot)
+            swatches.addView(dot)
+        }
+        styleDots()
+        wrap.addView(swatches)
+        return wrap
+    }
+
     // iOS Form 里的说明行：caption 灰字、左右 16
     private fun captionRow(text: String): TextView = TextView(this).apply {
         this.text = text
@@ -2462,6 +2555,9 @@ class MainActivity : Activity() {
             })
             cardRow(playCard, captionRow(
                 "退出 App 后在其他应用上方悬浮显示当前歌词。需要系统悬浮窗权限；关掉后不再悬浮，通知栏和锁屏仍显示歌名歌手和播放按钮。"))
+            cardRow(playCard, lyricColorRow())
+            cardRow(playCard, captionRow(
+                "播放页当前句已唱到的部分按所选颜色染色，没唱到的保持白色；有逐字歌词的歌按字走，没有的按句内时间比例走。选择会保存。"))
 
             val sleepOptions = listOf(0, 5, 10, 15, 20, 30, 45, 60, 90, 120)
             val sleepLabels = sleepOptions.map { if (it == 0) "关闭" else "$it 分钟" }

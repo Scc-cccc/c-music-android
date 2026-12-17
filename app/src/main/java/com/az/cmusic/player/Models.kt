@@ -66,7 +66,13 @@ data class PlaylistInfo(
     }
 }
 
-data class LyricLine(val time: Double, val text: String)
+// 逐字时间（秒）：start/end 为该字/词的起止，text 为对应文字
+data class LyricWord(val start: Double, val end: Double, val text: String)
+
+// time=句首（已应用 [offset:]），end=句尾（0=未知，用下一句句首推），
+// words=逐字时间（无逐字源时为空，按句内时间比例染色）
+data class LyricLine(val time: Double, val text: String, val end: Double = 0.0,
+                     val words: List<LyricWord> = emptyList())
 
 class APIError(msg: String) : Exception(msg)
 
