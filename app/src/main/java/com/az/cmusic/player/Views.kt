@@ -31,7 +31,7 @@ fun dp(ctx: Context, v: Float): Int = (v * ctx.resources.displayMetrics.density)
 // 黑胶：深色径向渐变盘面 + 纹路 + 分隔带 + 斜向光泽 + 中心封面 + 金属唱臂，播放旋转
 class VinylView(ctx: Context) : View(ctx) {
     var cover: Bitmap? = null
-    var colors: List<String> = listOf("312E81", "7C3AED", "0EA5E9")
+    var colors: List<String> = listOf("2A2A2E", "1C1C20", "101012")
     var rotationDeg = 0f
     var scaleFactor = 1f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -40,11 +40,11 @@ class VinylView(ctx: Context) : View(ctx) {
         super.onDraw(canvas)
         val cx = width / 2f
         val cy = height / 2f
-        val r = min(width, height) / 2f * 0.96f * scaleFactor
+        val r = min(width, height) / 2f * scaleFactor
         if (r <= 0) return
         // 封面色环境阴影
         paint.shader = RadialGradient(cx, cy, r * 1.18f,
-            intArrayOf(hexColor(colors.firstOrNull() ?: "312E81") and 0x66FFFFFF.toInt()
+            intArrayOf(hexColor(colors.firstOrNull() ?: "2A2A2E") and 0x66FFFFFF.toInt()
                 or 0x66000000, Color.TRANSPARENT),
             null, Shader.TileMode.CLAMP)
         canvas.drawCircle(cx, cy, r * 1.18f, paint)
@@ -58,29 +58,36 @@ class VinylView(ctx: Context) : View(ctx) {
             floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
         canvas.drawCircle(cx, cy, r, paint)
         paint.shader = null
-        // 纹路
+        // 纹路 30 圈 + 分隔亮带（同 iOS）
         paint.style = Paint.Style.STROKE
         for (i in 0 until 30) {
-            val rr = r * (0.46f + i * 0.017f)
-            paint.color = if (i % 10 == 9) 0x33FFFFFF else 0x14FFFFFF
-            paint.strokeWidth = if (i % 10 == 9) 2.5f else 1f
+            val rr = r * (0.96f - i * 0.017f)
+            paint.color = if (i % 5 == 0) 0x1AFFFFFF else 0x0CFFFFFF
+            paint.strokeWidth = 0.7f * resources.displayMetrics.density
             canvas.drawCircle(cx, cy, rr, paint)
         }
-        paint.style = Paint.Style.FILL
-        // 斜向光泽
-        val gloss = Path().apply {
-            moveTo(cx - r, cy + r * 0.2f)
-            lineTo(cx - r * 0.2f, cy - r)
-            lineTo(cx + r * 0.35f, cy - r)
-            lineTo(cx - r * 0.45f, cy + r)
-            close()
+        for (fr in listOf(0.88f, 0.74f, 0.62f)) {
+            paint.color = 0x21FFFFFF
+            paint.strokeWidth = 2.2f * resources.displayMetrics.density
+            canvas.drawCircle(cx, cy, r * fr, paint)
         }
+        paint.style = Paint.Style.FILL
+        // 对角光泽扇形
         canvas.save()
         val clip = Path().apply { addCircle(cx, cy, r, Path.Direction.CW) }
         canvas.clipPath(clip)
-        paint.color = 0x12FFFFFF
-        canvas.drawPath(gloss, paint)
+        paint.shader = android.graphics.SweepGradient(cx, cy,
+            intArrayOf(0x00000000, 0x33FFFFFF, 0x00000000, 0x00000000,
+                0x21FFFFFF, 0x00000000, 0x00000000), null)
+        canvas.drawCircle(cx, cy, r, paint)
+        paint.shader = null
         canvas.restore()
+        // 边缘高光
+        paint.style = Paint.Style.STROKE
+        paint.color = 0x59FFFFFF
+        paint.strokeWidth = 1.6f * resources.displayMetrics.density
+        canvas.drawCircle(cx, cy, r - paint.strokeWidth / 2, paint)
+        paint.style = Paint.Style.FILL
         // 中心封面（直径 42%）
         val cr = r * 0.42f
         val bmp = cover
@@ -110,31 +117,38 @@ class VinylView(ctx: Context) : View(ctx) {
         paint.strokeWidth = 3f
         canvas.drawCircle(cx, cy, cr, paint)
         paint.style = Paint.Style.FILL
-        paint.color = Color.parseColor("#111113")
-        canvas.drawCircle(cx, cy, r * 0.035f, paint)
+        paint.color = Color.parseColor("#B8B8BE")
+        canvas.drawCircle(cx, cy, 6.5f * resources.displayMetrics.density, paint)
         canvas.restore()
-        // 唱臂（不随盘转）
-        val pivotX = cx + r * 0.92f
-        val pivotY = cy - r * 0.92f
-        val angle = Math.toRadians(38.0)
-        val armLen = r * 1.05f
-        val endX = pivotX - (sin(angle) * armLen).toFloat()
-        val endY = pivotY + (cos(angle) * armLen).toFloat()
-        paint.color = 0xFF9A9AA2.toInt()
-        paint.strokeWidth = r * 0.028f
+        // 唱臂（同 iOS：右上臂座 30，杆长 0.40d，播放转 26°/暂停 10°）
+        val d = resources.displayMetrics.density
+        val pivotX = cx + r - 9f * d
+        val pivotY = cy - r - 0.13f * 2 * r + 15f * d
+        val ang = if (scaleFactor > 0.92f) 26.0 else 10.0
+        val rad = Math.toRadians(ang)
+        val armLen = 2 * r * 0.40f
+        val endX = pivotX - (sin(rad) * armLen).toFloat()
+        val endY = pivotY + (cos(rad) * armLen).toFloat()
+        paint.color = 0xFFA8A8AE.toInt()
+        paint.strokeWidth = 5f * d
         paint.strokeCap = Paint.Cap.ROUND
         canvas.drawLine(pivotX, pivotY, endX, endY, paint)
         paint.style = Paint.Style.FILL
         paint.color = 0xFF3A3A40.toInt()
-        canvas.drawCircle(pivotX, pivotY, r * 0.09f, paint)
-        paint.color = 0xFFC0C0C8.toInt()
-        canvas.drawCircle(pivotX, pivotY, r * 0.04f, paint)
-        paint.color = 0xFF222228.toInt()
-        canvas.save()
-        canvas.rotate(38f, endX, endY)
-        canvas.drawRoundRect(RectF(endX - r * 0.045f, endY - r * 0.02f,
-            endX + r * 0.045f, endY + r * 0.11f), r * 0.02f, r * 0.02f, paint)
+        canvas.save(); canvas.rotate(ang.toFloat(), endX, endY)
+        canvas.drawRoundRect(RectF(endX - 6.5f * d, endY - 2f * d,
+            endX + 6.5f * d, endY + 20f * d), 3f * d, 3f * d, paint)
         canvas.restore()
+        paint.shader = RadialGradient(pivotX - 6f * d, pivotY - 6f * d, 20f * d,
+            intArrayOf(Color.parseColor("#F2F2F5"), Color.parseColor("#808088"),
+                Color.parseColor("#404046")), null, Shader.TileMode.CLAMP)
+        canvas.drawCircle(pivotX, pivotY, 15f * d, paint)
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.color = 0x80FFFFFF.toInt()
+        paint.strokeWidth = 1f * d
+        canvas.drawCircle(pivotX, pivotY, 15f * d, paint)
+        paint.style = Paint.Style.FILL
     }
 }
 
@@ -147,30 +161,37 @@ class WaveProgressView(ctx: Context) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var scrubbing = false
 
-    private fun barHeight(i: Int): Float {
-        var h = seedKey.hashCode() * 31 + i * 2654435761L.toInt()
-        h = h xor (h ushr 13)
-        h *= 0x5bd1e995
-        h = h xor (h ushr 15)
-        val v = abs(h % 1000) / 1000f
-        return 0.25f + v * 0.75f
+    private fun barHeights(): List<Float> {
+        var seed = 1469598103934665603L // 同 iOS FNV 种子
+        for (byte in seedKey.toByteArray(Charsets.UTF_8)) {
+            seed = seed xor (byte.toLong() and 0xFF)
+            seed *= 1099511628211L
+        }
+        val raw = (0 until 56).map { i ->
+            var h = seed xor ((i + 1).toLong() * -7046029254386353131L)
+            h = h xor (h ushr 33); h *= -49064778989728563L; h = h xor (h ushr 33)
+            ((h % 1000) + 1000) % 1000 / 1000f
+        }
+        return raw.mapIndexed { i, v ->
+            val prev = if (i > 0) raw[i - 1] else v
+            val next = if (i < raw.size - 1) raw[i + 1] else v
+            6f + (prev + v * 2 + next) / 4f * 26f
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val bars = 56
-        val gap = width.toFloat() / bars
-        val barW = gap * 0.55f
-        val maxH = height * 0.92f
+        val d = resources.displayMetrics.density
+        val bars = barHeights()
+        val spacing = 3f * d
+        val barW = maxOf(2f * d, (width - spacing * (bars.size - 1)) / bars.size)
         val cy = height / 2f
-        for (i in 0 until bars) {
-            val x = gap * i + (gap - barW) / 2
-            val frac = i.toFloat() / bars
-            val played = frac <= progress
-            val bh = maxH * barHeight(i)
-            val isCurrent = abs(frac - progress) < 1f / bars
-            paint.color = if (played) Color.WHITE else 0x55FFFFFF
-            val h = if (isCurrent && scrubbing) bh * 1.15f else bh
+        bars.forEachIndexed { i, hDp ->
+            val frac = i.toFloat() / (bars.size - 1)
+            paint.color = if (frac <= progress) 0xF2FFFFFF.toInt() else 0x47FFFFFF
+            var h = hDp * d
+            if (scrubbing && abs(frac - progress) < 0.02) h += 6f * d
+            val x = i * (barW + spacing)
             canvas.drawRoundRect(RectF(x, cy - h / 2, x + barW, cy + h / 2),
                 barW / 2, barW / 2, paint)
         }
@@ -209,10 +230,12 @@ class BackgroundView(ctx: Context) : FrameLayout(ctx) {
     private var videoPlayer: MediaPlayer? = null
     private var currentVideoPath = ""
     private val shade = View(ctx)
+    private val mesh = MeshView(ctx)
 
     init {
         clipChildren = true
         clipToPadding = true
+        addView(mesh, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(imageView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         shade.background = android.graphics.drawable.GradientDrawable(
             android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
@@ -223,16 +246,17 @@ class BackgroundView(ctx: Context) : FrameLayout(ctx) {
     fun showDefault(colors: List<String>) {
         stopVideo()
         imageView.setImageBitmap(null)
-        val cols = (if (colors.isEmpty()) listOf("312E81", "7C3AED", "0EA5E9") else colors)
-            .map { hexColor(it) }.toIntArray()
-        background = android.graphics.drawable.GradientDrawable(
-            android.graphics.drawable.GradientDrawable.Orientation.TL_BR, cols)
+        background = null
+        mesh.colors = if (colors.isEmpty()) listOf("141416", "1C1C20", "101012") else colors
+        mesh.visibility = VISIBLE
+        mesh.invalidate()
         imageView.visibility = GONE
         applyAdjustments(unit = 1f)
     }
 
     fun showImage(bmp: Bitmap, unit: Float = 1f) {
         stopVideo()
+        mesh.visibility = GONE
         background = null
         setBackgroundColor(Color.BLACK)
         imageView.visibility = VISIBLE
@@ -241,6 +265,7 @@ class BackgroundView(ctx: Context) : FrameLayout(ctx) {
     }
 
     fun showVideo(path: String, unit: Float = 1f) {
+        mesh.visibility = GONE
         background = null
         setBackgroundColor(Color.BLACK)
         imageView.visibility = GONE
@@ -319,5 +344,179 @@ class BackgroundView(ctx: Context) : FrameLayout(ctx) {
             else -> (1f - bright * 0.8f).coerceAtLeast(0.15f)
         }
         if (bright < 0) setBackgroundColor(Color.BLACK)
+    }
+}
+
+// 矢量图标（Canvas 绘制，不用 emoji 字符，防系统字体渲染成彩色 emoji / 变形）
+class IconView(ctx: Context, var icon: String, var tint: Int = Color.WHITE) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val s = min(width - paddingLeft - paddingRight, height - paddingTop - paddingBottom).toFloat()
+        if (s <= 0) return
+        val cx = width / 2f; val cy = height / 2f
+        fun x(f: Float) = cx + (f - 0.5f) * s
+        fun y(f: Float) = cy + (f - 0.5f) * s
+        paint.color = tint
+        paint.style = Paint.Style.FILL
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.strokeJoin = Paint.Join.ROUND
+        fun tri(x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float) {
+            canvas.drawPath(Path().apply {
+                moveTo(x(x1), y(y1)); lineTo(x(x2), y(y2)); lineTo(x(x3), y(y3)); close()
+            }, paint)
+        }
+        fun bar(fx: Float, fy: Float, fw: Float, fh: Float) {
+            canvas.drawRoundRect(RectF(x(fx), y(fy), x(fx + fw), y(fy + fh)),
+                s * 0.03f, s * 0.03f, paint)
+        }
+        fun stroke(w: Float) { paint.style = Paint.Style.STROKE; paint.strokeWidth = s * w }
+        when (icon) {
+            "play" -> tri(0.36f, 0.28f, 0.36f, 0.72f, 0.74f, 0.5f)
+            "pause" -> { bar(0.33f, 0.28f, 0.12f, 0.44f); bar(0.55f, 0.28f, 0.12f, 0.44f) }
+            "prev" -> { bar(0.22f, 0.28f, 0.09f, 0.44f); tri(0.78f, 0.28f, 0.78f, 0.72f, 0.38f, 0.5f) }
+            "next" -> { bar(0.69f, 0.28f, 0.09f, 0.44f); tri(0.22f, 0.28f, 0.22f, 0.72f, 0.62f, 0.5f) }
+            "playCircle", "pauseCircle" -> {
+                canvas.drawCircle(cx, cy, s * 0.48f, paint)
+                paint.color = Color.parseColor("#1C1C20")
+                if (icon == "playCircle") tri(0.42f, 0.34f, 0.42f, 0.66f, 0.68f, 0.5f)
+                else { bar(0.38f, 0.35f, 0.09f, 0.3f); bar(0.53f, 0.35f, 0.09f, 0.3f) }
+            }
+            "heart", "heartFill" -> {
+                val p = Path().apply {
+                    moveTo(x(0.5f), y(0.82f))
+                    cubicTo(x(0.16f), y(0.58f), x(0.2f), y(0.24f), x(0.38f), y(0.24f))
+                    cubicTo(x(0.46f), y(0.24f), x(0.5f), y(0.3f), x(0.5f), y(0.36f))
+                    cubicTo(x(0.5f), y(0.3f), x(0.54f), y(0.24f), x(0.62f), y(0.24f))
+                    cubicTo(x(0.8f), y(0.24f), x(0.84f), y(0.58f), x(0.5f), y(0.82f))
+                    close()
+                }
+                if (icon == "heart") stroke(0.07f)
+                canvas.drawPath(p, paint)
+            }
+            "queue" -> { bar(0.24f, 0.3f, 0.52f, 0.07f); bar(0.24f, 0.465f, 0.52f, 0.07f); bar(0.24f, 0.63f, 0.52f, 0.07f) }
+            "person" -> {
+                canvas.drawCircle(cx, y(0.36f), s * 0.15f, paint)
+                canvas.drawPath(Path().apply {
+                    moveTo(x(0.24f), y(0.8f))
+                    cubicTo(x(0.26f), y(0.58f), x(0.38f), y(0.54f), x(0.5f), y(0.54f))
+                    cubicTo(x(0.62f), y(0.54f), x(0.74f), y(0.58f), x(0.76f), y(0.8f))
+                    close()
+                }, paint)
+            }
+            "search" -> {
+                stroke(0.08f)
+                canvas.drawCircle(x(0.44f), y(0.44f), s * 0.2f, paint)
+                canvas.drawLine(x(0.59f), y(0.59f), x(0.78f), y(0.78f), paint)
+            }
+            "disc" -> {
+                stroke(0.06f)
+                canvas.drawCircle(cx, cy, s * 0.32f, paint)
+                canvas.drawCircle(cx, cy, s * 0.13f, paint)
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(cx, cy, s * 0.045f, paint)
+            }
+            "gear" -> {
+                stroke(0.09f)
+                canvas.drawCircle(cx, cy, s * 0.17f, paint)
+                for (i in 0 until 8) {
+                    val a = Math.toRadians(i * 45.0)
+                    canvas.drawLine(
+                        cx + (cos(a) * s * 0.24f).toFloat(), cy + (sin(a) * s * 0.24f).toFloat(),
+                        cx + (cos(a) * s * 0.34f).toFloat(), cy + (sin(a) * s * 0.34f).toFloat(), paint)
+                }
+            }
+            "note" -> {
+                stroke(0.08f)
+                canvas.drawLine(x(0.62f), y(0.22f), x(0.62f), y(0.66f), paint)
+                canvas.drawLine(x(0.62f), y(0.22f), x(0.8f), y(0.3f), paint)
+                paint.style = Paint.Style.FILL
+                canvas.save(); canvas.rotate(-18f, x(0.5f), y(0.7f))
+                canvas.drawOval(RectF(x(0.36f), y(0.62f), x(0.64f), y(0.78f)), paint)
+                canvas.restore()
+            }
+            "repeat", "repeat1" -> {
+                stroke(0.08f)
+                canvas.drawArc(RectF(x(0.24f), y(0.3f), x(0.76f), y(0.7f)), 200f, 300f, false, paint)
+                paint.style = Paint.Style.FILL
+                tri(0.66f, 0.16f, 0.84f, 0.34f, 0.6f, 0.4f)
+                if (icon == "repeat1") {
+                    paint.textSize = s * 0.34f
+                    paint.textAlign = Paint.Align.CENTER
+                    paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+                    canvas.drawText("1", cx, y(0.62f), paint)
+                }
+            }
+            "shuffle" -> {
+                stroke(0.08f)
+                canvas.drawPath(Path().apply {
+                    moveTo(x(0.2f), y(0.32f)); cubicTo(x(0.45f), y(0.32f), x(0.55f), y(0.68f), x(0.72f), y(0.68f))
+                }, paint)
+                canvas.drawPath(Path().apply {
+                    moveTo(x(0.2f), y(0.68f)); cubicTo(x(0.45f), y(0.68f), x(0.55f), y(0.32f), x(0.72f), y(0.32f))
+                }, paint)
+                paint.style = Paint.Style.FILL
+                tri(0.68f, 0.2f, 0.86f, 0.32f, 0.68f, 0.44f)
+                tri(0.68f, 0.56f, 0.86f, 0.68f, 0.68f, 0.8f)
+            }
+            "flame" -> canvas.drawPath(Path().apply {
+                moveTo(x(0.52f), y(0.14f))
+                cubicTo(x(0.56f), y(0.34f), x(0.78f), y(0.42f), x(0.78f), y(0.62f))
+                cubicTo(x(0.78f), y(0.78f), x(0.66f), y(0.86f), x(0.5f), y(0.86f))
+                cubicTo(x(0.34f), y(0.86f), x(0.22f), y(0.76f), x(0.22f), y(0.6f))
+                cubicTo(x(0.22f), y(0.46f), x(0.34f), y(0.38f), x(0.4f), y(0.28f))
+                cubicTo(x(0.44f), y(0.38f), x(0.48f), y(0.42f), x(0.5f), y(0.44f))
+                cubicTo(x(0.48f), y(0.32f), x(0.48f), y(0.22f), x(0.52f), y(0.14f))
+                close()
+            }, paint)
+            "clock" -> {
+                stroke(0.07f)
+                canvas.drawCircle(cx, cy, s * 0.33f, paint)
+                canvas.drawLine(cx, cy, cx, y(0.32f), paint)
+                canvas.drawLine(cx, cy, x(0.64f), cy, paint)
+            }
+            "cloud" -> {
+                canvas.drawCircle(x(0.38f), y(0.6f), s * 0.17f, paint)
+                canvas.drawCircle(x(0.56f), y(0.48f), s * 0.21f, paint)
+                canvas.drawCircle(x(0.68f), y(0.62f), s * 0.14f, paint)
+                bar(0.24f, 0.58f, 0.56f, 0.2f)
+            }
+            "refresh" -> {
+                stroke(0.08f)
+                canvas.drawArc(RectF(x(0.24f), y(0.24f), x(0.76f), y(0.76f)), -60f, 300f, false, paint)
+                paint.style = Paint.Style.FILL
+                tri(0.62f, 0.08f, 0.84f, 0.26f, 0.58f, 0.32f)
+            }
+            "close" -> {
+                stroke(0.09f)
+                canvas.drawLine(x(0.3f), y(0.3f), x(0.7f), y(0.7f), paint)
+                canvas.drawLine(x(0.7f), y(0.3f), x(0.3f), y(0.7f), paint)
+            }
+            else -> canvas.drawCircle(cx, cy, s * 0.12f, paint)
+        }
+    }
+}
+
+// 封面取色 mesh 背景：同 iOS MeshBG——底色 + 几团大模糊色圆
+class MeshView(ctx: Context) : View(ctx) {
+    var colors: List<String> = listOf("141416", "1C1C20", "101012")
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val cols = if (colors.isEmpty()) listOf("141416", "1C1C20", "101012") else colors
+        canvas.drawColor(hexColor(cols.first()))
+        val d = resources.displayMetrics.density
+        val spots = listOf(
+            Triple(0.18f, 0.16f, 0), Triple(0.85f, 0.3f, 1),
+            Triple(0.25f, 0.72f, 2), Triple(0.8f, 0.88f, 1))
+        for ((fx, fy, idx) in spots) {
+            val c = hexColor(cols[idx % cols.size])
+            val r = 260f * d
+            paint.shader = RadialGradient(width * fx, height * fy, r,
+                intArrayOf((c and 0x00FFFFFF) or 0xBF000000.toInt(), c and 0x00FFFFFF),
+                null, Shader.TileMode.CLAMP)
+            canvas.drawCircle(width * fx, height * fy, r, paint)
+        }
+        paint.shader = null
     }
 }
