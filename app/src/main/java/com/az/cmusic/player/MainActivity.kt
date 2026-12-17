@@ -46,10 +46,12 @@ class MainActivity : Activity() {
     private var timeCur: TextView? = null
     private var timeTotal: TextView? = null
     private var scrubProgress: Double? = null
-    private var playBtn: TextView? = null
-    private var heartBtn: TextView? = null
+    private var playBtn: IconView? = null
+    private var heartBtn: IconView? = null
     private var repeatBtn: TextView? = null
     private var shuffleBtn: TextView? = null
+    private var repeatIcon: IconView? = null
+    private var shuffleIcon: IconView? = null
     private var avatarBtn: FrameLayout? = null
     private var lyricZoom = false
     private var vinylRotation = 0f
@@ -105,34 +107,33 @@ class MainActivity : Activity() {
             setColor((alpha shl 24) or 0xFFFFFF)
         }
 
-    private fun iconButton(glyph: String, sizeSp: Float, boxDp: Int,
-                           onClick: () -> Unit): TextView {
-        return TextView(this).apply {
-            text = glyph
-            textSize = sizeSp
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = circleBg()
-            layoutParams = FrameLayout.LayoutParams(dp(this@MainActivity, boxDp.toFloat()),
-                dp(this@MainActivity, boxDp.toFloat()))
+    private fun iconButton(icon: String, boxDp: Int, circle: Boolean,
+                           onClick: () -> Unit): IconView {
+        return IconView(this, icon).apply {
+            if (circle) background = circleBg(0x29)
+            val pad = dp(this@MainActivity, when (boxDp) { 36 -> 9.5f; 44 -> 9f; else -> 11.5f })
+            setPadding(pad, pad, pad, pad)
+            layoutParams = LinearLayout.LayoutParams(
+                dp(this@MainActivity, boxDp.toFloat()), dp(this@MainActivity, boxDp.toFloat()))
             setOnClickListener { haptic(it); onClick() }
         }
     }
 
     private fun buildHome() {
         homeContainer.removeAllViews()
-        val density = resources.displayMetrics.density
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
 
+        // 同 iOS：VStack 间距 10，横向边距 24，顶部留 26（+状态栏），控件锚底
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(this@MainActivity, 20f), dp(this@MainActivity, 48f), dp(this@MainActivity, 20f), dp(this@MainActivity, 28f))
+            setPadding(dp(this@MainActivity, 24f), dp(this@MainActivity, 26f),
+                dp(this@MainActivity, 24f), dp(this@MainActivity, 10f))
         }
         homeContainer.addView(column, FrameLayout.LayoutParams(-1, -1))
 
-        // 黑胶（点歌名放大歌词时缩小上移）
+        // 黑胶居中（点歌名放大歌词时缩小上移）
         val vinylSize = minOf((screenW * 0.68f).toInt(), dp(this, 272f))
         vinyl = VinylView(this).apply {
             layoutParams = LinearLayout.LayoutParams(vinylSize, vinylSize).apply {
@@ -146,29 +147,35 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            maxLines = 2
-            setPadding(0, dp(this@MainActivity, 14f), 0, 0)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(-1, dp(this@MainActivity, 32f)).apply {
+                topMargin = dp(this@MainActivity, 10f)
+            }
             setOnClickListener {
                 haptic(it)
                 lyricZoom = !lyricZoom
                 applyLyricZoom()
             }
         }
-        column.addView(titleText, LinearLayout.LayoutParams(-1, -2))
+        column.addView(titleText)
 
         artistText = TextView(this).apply {
             textSize = 15f
             setTextColor(0xBFFFFFFF.toInt())
             gravity = Gravity.CENTER
             maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(-1, dp(this@MainActivity, 20f)).apply {
+                topMargin = dp(this@MainActivity, 5f)
+            }
         }
-        column.addView(artistText, LinearLayout.LayoutParams(-1, -2))
+        column.addView(artistText)
 
-        // 歌词区（固定高，切歌不跳）
-        val lyricHeight = dp(this, 156f)
+        // 歌词区紧跟歌名（固定高 156，切歌不跳；左对齐大字）
         lyricsScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(-1, lyricHeight).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(this@MainActivity, 156f)).apply {
                 topMargin = dp(this@MainActivity, 10f)
             }
             setOnTouchListener { _, event ->
@@ -179,53 +186,17 @@ class MainActivity : Activity() {
         }
         lyricsBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(this@MainActivity, 4f), dp(this@MainActivity, 56f), dp(this@MainActivity, 4f), dp(this@MainActivity, 56f))
+            setPadding(0, dp(this@MainActivity, 56f), 0, dp(this@MainActivity, 56f))
         }
         lyricsScroll!!.addView(lyricsBox)
         column.addView(lyricsScroll)
 
-        // 循环 / 随机（互斥）
-        val modeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, dp(this@MainActivity, 6f), 0, 0)
-        }
-        repeatBtn = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 6f), dp(this@MainActivity, 14f), dp(this@MainActivity, 6f))
-            setOnClickListener { haptic(it); Player.cycleRepeat() }
-        }
-        shuffleBtn = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 6f), dp(this@MainActivity, 14f), dp(this@MainActivity, 6f))
-            setOnClickListener { haptic(it); Player.toggleShuffle() }
-        }
-        modeRow.addView(repeatBtn)
-        modeRow.addView(shuffleBtn)
-        column.addView(modeRow, LinearLayout.LayoutParams(-1, -2))
+        // 弹性空白：长屏上把进度/控制锚到底部，歌词不被拉开
+        column.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // 波浪进度 + 时间
-        val progressRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        timeCur = TextView(this).apply {
-            textSize = 12f
-            setTextColor(0xBFFFFFFF.toInt())
-            text = "0:00"
-        }
-        timeTotal = TextView(this).apply {
-            textSize = 12f
-            setTextColor(0xBFFFFFFF.toInt())
-            text = "0:00"
-            gravity = Gravity.END
-        }
+        // 波浪进度（整宽）+ 时间在波浪下方左右
         wave = WaveProgressView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(this@MainActivity, 38f), 1f)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(this@MainActivity, 38f))
             contentDescription = "播放进度"
             onScrub = { p -> scrubProgress = p; tickHome() }
             onSeek = { p ->
@@ -233,43 +204,105 @@ class MainActivity : Activity() {
                 Player.seek(p * Player.duration)
             }
         }
-        progressRow.addView(timeCur, LinearLayout.LayoutParams(dp(this, 46f), -2))
-        progressRow.addView(wave)
-        progressRow.addView(timeTotal, LinearLayout.LayoutParams(dp(this, 46f), -2))
-        column.addView(progressRow, LinearLayout.LayoutParams(-1, -2))
+        column.addView(wave)
+        val timeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(this@MainActivity, 8f)
+            }
+        }
+        timeCur = TextView(this).apply {
+            textSize = 12f
+            setTextColor(0xBFFFFFFF.toInt())
+            text = "0:00"
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 46f), -2)
+        }
+        timeTotal = TextView(this).apply {
+            textSize = 12f
+            setTextColor(0xBFFFFFFF.toInt())
+            text = "0:00"
+            gravity = Gravity.END
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 46f), -2)
+        }
+        timeRow.addView(timeCur)
+        timeRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        timeRow.addView(timeTotal)
+        column.addView(timeRow)
 
-        // 控制行：爱心 / 上一首 / 播放 / 下一首 / 待放
+        // 循环左 / 随机右（进度下方，互斥；激活绿色）
+        val modeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, dp(this@MainActivity, 32f)).apply {
+                topMargin = dp(this@MainActivity, 8f)
+            }
+        }
+        repeatIcon = IconView(this, "repeat", 0x8CFFFFFF.toInt()).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 16f), dp(this@MainActivity, 16f))
+        }
+        repeatBtn = TextView(this).apply {
+            textSize = 12f
+            setTextColor(0x8CFFFFFF.toInt())
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(this@MainActivity, 4f), 0, dp(this@MainActivity, 8f), 0)
+        }
+        val repeatBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 104f), -1)
+            addView(repeatIcon); addView(repeatBtn)
+            setOnClickListener { haptic(it); Player.cycleRepeat() }
+        }
+        shuffleIcon = IconView(this, "shuffle", 0x8CFFFFFF.toInt()).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 16f), dp(this@MainActivity, 16f))
+        }
+        shuffleBtn = TextView(this).apply {
+            textSize = 12f
+            setTextColor(0x8CFFFFFF.toInt())
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(this@MainActivity, 4f), 0, 0, 0)
+        }
+        val shuffleBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 72f), -1)
+            addView(shuffleIcon); addView(shuffleBtn)
+            setOnClickListener { haptic(it); Player.toggleShuffle() }
+        }
+        modeRow.addView(repeatBox)
+        modeRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        modeRow.addView(shuffleBox)
+        column.addView(modeRow)
+
+        // 控制行：爱心 36 / 上一首 44 / 播放 64 圆 / 下一首 44 / 待放 36，中间三键间距 28
         val controlRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, dp(this@MainActivity, 8f), 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(this@MainActivity, 10f)
+            }
         }
-        heartBtn = iconButton("♡", 17f, 36) {
+        heartBtn = iconButton("heart", 36, circle = false) {
             Player.song?.let { Player.toggleFav(it) }
         }
-        val prevBtn = iconButton("⏮", 22f, 44) { Player.prev() }
-        playBtn = TextView(this).apply {
-            text = "▶"
-            textSize = 34f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0x40FFFFFF)
-            }
+        val prevBtn = iconButton("prev", 44, circle = false) { Player.prev() }
+        playBtn = IconView(this, "playCircle").apply {
             layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 64f), dp(this@MainActivity, 64f)).apply {
-                leftMargin = dp(this@MainActivity, 14f); rightMargin = dp(this@MainActivity, 14f)
+                leftMargin = dp(this@MainActivity, 28f); rightMargin = dp(this@MainActivity, 28f)
             }
+            contentDescription = "播放/暂停"
             setOnClickListener { haptic(it); Player.toggle() }
         }
-        val nextBtn = iconButton("⏭", 22f, 44) { Player.next() }
-        val queueBtn = iconButton("☰", 17f, 36) { showQueue() }
+        val nextBtn = iconButton("next", 44, circle = false) { Player.next() }
+        val queueBtn = iconButton("queue", 36, circle = false) { showQueue() }
         controlRow.addView(heartBtn)
+        controlRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         controlRow.addView(prevBtn)
         controlRow.addView(playBtn)
         controlRow.addView(nextBtn)
+        controlRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         controlRow.addView(queueBtn)
-        column.addView(controlRow, LinearLayout.LayoutParams(-1, -2))
+        column.addView(controlRow)
 
         // 状态提示（浮动胶囊，不挤布局）
         msgText = TextView(this).apply {
@@ -277,10 +310,11 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                cornerRadius = dp(this@MainActivity, 14f).toFloat()
-                setColor(0x66000000)
+                cornerRadius = dp(this@MainActivity, 12f).toFloat()
+                setColor(0x73000000)
             }
-            setPadding(dp(this@MainActivity, 14f), dp(this@MainActivity, 6f), dp(this@MainActivity, 14f), dp(this@MainActivity, 6f))
+            setPadding(dp(this@MainActivity, 12f), dp(this@MainActivity, 6f),
+                dp(this@MainActivity, 12f), dp(this@MainActivity, 6f))
             visibility = View.GONE
         }
         homeContainer.addView(msgText, FrameLayout.LayoutParams(-2, -2).apply {
@@ -288,32 +322,28 @@ class MainActivity : Activity() {
             topMargin = (screenH * 0.52f).toInt()
         })
 
-        // 右上角竖排圆图标：账号头像 / 搜索 / 曲库 / 设置
+        // 右上角竖排圆图标：账号头像 / 搜索 / 曲库 / 设置（40 圆，间距 10，右 16）
         val sideBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
         avatarBtn = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 40f), dp(this@MainActivity, 40f))
-            background = circleBg()
+            background = circleBg(0x29)
             setOnClickListener { haptic(it); showAccount() }
         }
         sideBar.addView(avatarBtn)
-        val searchBtn = iconButton("⌕", 19f, 40) { showSearch() }
-        val libraryBtn = iconButton("♫", 17f, 40) { showLibrary() }
-        val settingsBtn = iconButton("⚙", 17f, 40) { showSettings() }
-        for (b in listOf(searchBtn, libraryBtn, settingsBtn)) {
-            (b.layoutParams as FrameLayout.LayoutParams).apply {
-                topMargin = dp(this@MainActivity, 12f)
-            }
-            b.layoutParams = LinearLayout.LayoutParams(dp(this, 40f), dp(this, 40f)).apply {
-                topMargin = dp(this@MainActivity, 12f)
-            }
+        for ((icon, act) in listOf<Pair<String, () -> Unit>>(
+                "search" to { showSearch() },
+                "disc" to { showLibrary() },
+                "gear" to { showSettings() })) {
+            val b = iconButton(icon, 40, circle = true, onClick = act)
+            (b.layoutParams as LinearLayout.LayoutParams).topMargin = dp(this, 10f)
             sideBar.addView(b)
         }
         homeContainer.addView(sideBar, FrameLayout.LayoutParams(-2, -2).apply {
             gravity = Gravity.END or Gravity.TOP
-            topMargin = dp(this@MainActivity, 56f)
+            topMargin = dp(this@MainActivity, 6f)
             rightMargin = dp(this@MainActivity, 16f)
         })
 
@@ -339,7 +369,7 @@ class MainActivity : Activity() {
         val screenH = resources.displayMetrics.heightPixels
         val vinylSize = minOf((screenW * 0.68f).toInt(), dp(this, 272f))
         vinyl?.let {
-            val target = if (lyricZoom) (vinylSize * 0.42f).toInt() else vinylSize
+            val target = if (lyricZoom) dp(this, 118f) else vinylSize
             it.layoutParams = LinearLayout.LayoutParams(target, target).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
@@ -382,6 +412,9 @@ class MainActivity : Activity() {
                 text = line.text
                 typeface = Typeface.DEFAULT_BOLD
                 setPadding(0, dp(this@MainActivity, 2f), 0, dp(this@MainActivity, 2f))
+                layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = dp(this@MainActivity, if (lyricZoom) 16f else 8f)
+                }
                 setOnClickListener { haptic(it); Player.seekToLyric(line) }
             }.also { box.addView(it) }
         }
@@ -402,21 +435,27 @@ class MainActivity : Activity() {
         }
         vinyl?.cover = Player.coverBitmap
         vinyl?.colors = if (Player.coverColors.isNotEmpty()) Player.coverColors
-                        else cur?.colors ?: listOf("312E81", "7C3AED", "0EA5E9")
+                        else cur?.colors ?: listOf("2A2A2E", "1C1C20", "101012")
         vinyl?.invalidate()
-        playBtn?.text = if (Player.playing) "⏸" else "▶"
-        heartBtn?.text = if (cur != null && Player.favorites.contains(cur.id)) "♥" else "♡"
-        heartBtn?.setTextColor(
-            if (cur != null && Player.favorites.contains(cur.id)) Color.parseColor("#FF2D55")
-            else Color.WHITE)
+        playBtn?.icon = if (Player.playing) "pauseCircle" else "playCircle"
+        playBtn?.invalidate()
+        val fav = cur != null && Player.favorites.contains(cur.id)
+        heartBtn?.icon = if (fav) "heartFill" else "heart"
+        heartBtn?.tint = if (fav) Color.parseColor("#FF2D55") else Color.WHITE
+        heartBtn?.invalidate()
         repeatBtn?.text = when (Player.repeatMode) {
-            1 -> "🔂 单曲循环"
-            2 -> "🔁 列表循环"
-            else -> "🔁 顺序"
+            1 -> "单曲循环"; 2 -> "列表循环"; else -> "顺序"
         }
-        repeatBtn?.alpha = if (Player.repeatMode == 0) 0.55f else 1f
-        shuffleBtn?.text = "🔀 随机"
-        shuffleBtn?.alpha = if (Player.shuffle) 1f else 0.55f
+        val green = Color.parseColor("#34C759")
+        val dim = 0x8CFFFFFF.toInt()
+        repeatIcon?.icon = if (Player.repeatMode == 1) "repeat1" else "repeat"
+        repeatIcon?.tint = if (Player.repeatMode == 0) dim else green
+        repeatIcon?.invalidate()
+        repeatBtn?.setTextColor(if (Player.repeatMode == 0) dim else green)
+        shuffleBtn?.text = "随机"
+        shuffleIcon?.tint = if (Player.shuffle) green else dim
+        shuffleIcon?.invalidate()
+        shuffleBtn?.setTextColor(if (Player.shuffle) green else dim)
         val m = Player.msg
         msgText?.text = m
         msgText?.visibility = if (m.isEmpty()) View.GONE else View.VISIBLE
@@ -445,7 +484,7 @@ class MainActivity : Activity() {
             Player.bgMode == "video" && file != null -> bgView.showVideo(file.absolutePath)
             else -> bgView.showDefault(
                 if (Player.coverColors.isNotEmpty()) Player.coverColors
-                else Player.song?.colors ?: listOf("312E81", "7C3AED", "0EA5E9"))
+                else Player.song?.colors ?: listOf("141416", "1C1C20", "101012"))
         }
     }
 
@@ -453,11 +492,9 @@ class MainActivity : Activity() {
         val btn = avatarBtn ?: return
         btn.removeAllViews()
         val url = Prefs.getString("currentAvatarURL")
-        val fallback = TextView(this).apply {
-            text = "👤"
-            textSize = 16f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+        val fallback = IconView(this, "person").apply {
+            val pad = dp(this@MainActivity, 9f)
+            setPadding(pad, pad, pad, pad)
             layoutParams = FrameLayout.LayoutParams(-1, -1)
         }
         btn.addView(fallback)
@@ -485,7 +522,7 @@ class MainActivity : Activity() {
     private fun tickHome() {
         val now = System.currentTimeMillis()
         if (Player.playing && lastTickMs > 0) {
-            vinylRotation = (vinylRotation + (now - lastTickMs) / 1000f * 30f) % 360f
+            vinylRotation = (vinylRotation + (now - lastTickMs) / 1000f * (360f / 14f)) % 360f
             vinyl?.rotationDeg = vinylRotation
             vinyl?.scaleFactor = 1f
         } else {
@@ -513,7 +550,9 @@ class MainActivity : Activity() {
                         else -> 19f
                     }
                     tv.setTextColor(if (isCur) Color.WHITE else 0x73FFFFFF)
-                    tv.alpha = if (isCur) 1f else 0.75f
+                    tv.alpha = 1f
+                    tv.setShadowLayer(if (isCur) dp(this@MainActivity, 8f).toFloat() else 0f,
+                        0f, 0f, 0x99FFFFFF.toInt())
                 }
                 if (cur >= 0 && System.currentTimeMillis() > manualLyricUntil) {
                     val target = lyricViews[cur]
@@ -629,11 +668,9 @@ class MainActivity : Activity() {
         }
         row.addView(coverView(song.img, song.colors, 48))
         val isCurrent = Player.song?.id == song.id
-        val play = TextView(this).apply {
-            text = if (isCurrent && Player.playing) "⏸" else "▶"
-            textSize = 20f
-            setTextColor(Color.parseColor("#0A84FF"))
-            gravity = Gravity.CENTER
+        val play = IconView(this, if (isCurrent && Player.playing) "pause" else "play",
+            Color.parseColor("#0A84FF")).apply {
+            val pad = dp(this@MainActivity, 11f); setPadding(pad, pad, pad, pad)
             layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 42f), dp(this@MainActivity, 42f))
             setOnClickListener {
                 haptic(it)
@@ -659,19 +696,19 @@ class MainActivity : Activity() {
             maxLines = 1
         })
         row.addView(texts)
-        val heart = TextView(this).apply {
-            text = if (Player.favorites.contains(song.id)) "♥" else "♡"
-            textSize = 18f
-            setTextColor(if (Player.favorites.contains(song.id))
-                Color.parseColor("#FF2D55") else 0x99FFFFFF.toInt())
-            gravity = Gravity.CENTER
+        val heart = IconView(this,
+            if (Player.favorites.contains(song.id)) "heartFill" else "heart",
+            if (Player.favorites.contains(song.id))
+                Color.parseColor("#FF2D55") else 0x99FFFFFF.toInt()).apply {
+            val pad = dp(this@MainActivity, 10f); setPadding(pad, pad, pad, pad)
             layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 40f), dp(this@MainActivity, 40f))
             setOnClickListener {
                 haptic(it)
                 Player.toggleFav(song)
-                text = if (Player.favorites.contains(song.id)) "♥" else "♡"
-                setTextColor(if (Player.favorites.contains(song.id))
-                    Color.parseColor("#FF2D55") else 0x99FFFFFF.toInt())
+                icon = if (Player.favorites.contains(song.id)) "heartFill" else "heart"
+                tint = if (Player.favorites.contains(song.id))
+                    Color.parseColor("#FF2D55") else 0x99FFFFFF.toInt()
+                invalidate()
             }
         }
         row.addView(heart)
@@ -733,8 +770,9 @@ class MainActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
                         rightMargin = dp(this@MainActivity, 8f)
                     }
-                    addView(TextView(context).apply {
-                        text = glyph; textSize = 18f; setTextColor(Color.WHITE)
+                    addView(IconView(context, glyph).apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            dp(context, 22f), dp(context, 22f))
                     })
                     addView(TextView(context).apply {
                         text = "  $title"; textSize = 16f
@@ -743,8 +781,8 @@ class MainActivity : Activity() {
                     setOnClickListener { haptic(it); onClick() }
                 }
             }
-            cards.addView(card("我的歌单", "♫") { showPlaylists() })
-            cards.addView(card("我的收藏", "♥") { showFavorites() })
+            cards.addView(card("我的歌单", "note") { showPlaylists() })
+            cards.addView(card("我的收藏", "heartFill") { showFavorites() })
             content.addView(cards)
 
             var tab = 0
@@ -782,11 +820,9 @@ class MainActivity : Activity() {
                             }
                             val coverFrame = FrameLayout(this)
                             coverFrame.addView(coverView(first.img, first.colors, 104))
-                            val playBadge = TextView(this).apply {
-                                text = if (Player.song?.id == first.id && Player.playing) "⏸" else "▶"
-                                textSize = 16f
-                                setTextColor(Color.WHITE)
-                                gravity = Gravity.CENTER
+                            val playBadge = IconView(this,
+                                if (Player.song?.id == first.id && Player.playing) "pause" else "play").apply {
+                                val pad = dp(this@MainActivity, 9f); setPadding(pad, pad, pad, pad)
                                 background = GradientDrawable().apply {
                                     shape = GradientDrawable.OVAL
                                     setColor(0x990A84FF.toInt())
@@ -876,18 +912,18 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            val modeBtn = TextView(this).apply {
-                textSize = 20f
-                setTextColor(Color.WHITE)
-                setPadding(dp(this@MainActivity, 10f), dp(this@MainActivity, 8f), dp(this@MainActivity, 10f), dp(this@MainActivity, 8f))
+            val modeBtn = IconView(this, "repeat").apply {
+                val pad = dp(this@MainActivity, 10f); setPadding(pad, pad, pad, pad)
+                layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 44f), dp(this@MainActivity, 44f))
                 contentDescription = "循环/随机切换"
             }
             fun refreshMode() {
-                modeBtn.text = when {
-                    Player.shuffle -> "🔀"
-                    Player.repeatMode == 1 -> "🔂"
-                    else -> "🔁"
+                modeBtn.icon = when {
+                    Player.shuffle -> "shuffle"
+                    Player.repeatMode == 1 -> "repeat1"
+                    else -> "repeat"
                 }
+                modeBtn.invalidate()
             }
             modeBtn.setOnClickListener { haptic(it); Player.toggleQueueMode(); refreshMode() }
             refreshMode()
@@ -1023,10 +1059,10 @@ class MainActivity : Activity() {
                                     textSize = 12f; setTextColor(0x99FFFFFF.toInt())
                                 })
                                 row.addView(texts)
-                                val play = TextView(this).apply {
-                                    text = "▶"; textSize = 22f
-                                    setTextColor(Color.parseColor("#0A84FF"))
-                                    gravity = Gravity.CENTER
+                                val play = IconView(this, "play",
+                                    Color.parseColor("#0A84FF")).apply {
+                                    val pad = dp(this@MainActivity, 12f)
+                                    setPadding(pad, pad, pad, pad)
                                     layoutParams = LinearLayout.LayoutParams(
                                         dp(this@MainActivity, 44f), dp(this@MainActivity, 44f))
                                     setOnClickListener {
@@ -1187,13 +1223,12 @@ class MainActivity : Activity() {
                     gravity = Gravity.CENTER_VERTICAL
                 }
                 header.addView(TextView(this).apply {
-                    text = "🔥 热门搜索"; textSize = 17f
+                    text = "热门搜索"; textSize = 17f
                     typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 })
-                val refreshBtn = TextView(this).apply {
-                    text = "↻"; textSize = 20f; setTextColor(Color.WHITE)
-                    gravity = Gravity.CENTER
+                val refreshBtn = IconView(this, "refresh").apply {
+                    val pad = dp(this@MainActivity, 8f); setPadding(pad, pad, pad, pad)
                     layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 36f), dp(this@MainActivity, 36f))
                     setOnClickListener { haptic(it); loadHot() }
                 }
@@ -1328,7 +1363,7 @@ class MainActivity : Activity() {
                     dp(this@MainActivity, 16f), dp(this@MainActivity, 14f))
             }
             listenCard.addView(TextView(this).apply {
-                text = "🕐 累计听歌时长"; textSize = 16f; setTextColor(Color.WHITE)
+                text = "累计听歌时长"; textSize = 16f; setTextColor(Color.WHITE)
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             })
             listenCard.addView(TextView(this).apply {
@@ -1350,10 +1385,10 @@ class MainActivity : Activity() {
                 else -> Color.parseColor("#0A84FF")
             }
             fun platformGlyph(name: String): String = when (name) {
-                "汽水" -> "♪"
-                "网易云" -> "☁"
+                "汽水" -> "水"
+                "网易云" -> "云"
                 "QQ音乐" -> "Q"
-                else -> "🐶"
+                else -> "狗"
             }
 
             fun renderBody() {
@@ -1601,7 +1636,7 @@ class MainActivity : Activity() {
                 else -> Color.parseColor("#0A84FF")
             }
             val glyph = when (pf.name) {
-                "汽水" -> "♪"; "网易云" -> "☁"; "QQ音乐" -> "Q"; else -> "🐶"
+                "汽水" -> "水"; "网易云" -> "云"; "QQ音乐" -> "Q"; else -> "狗"
             }
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -2280,7 +2315,7 @@ class MainActivity : Activity() {
             content.addView(bodyText("开发者：Scc-ccc", 15f))
             val versionName = try {
                 packageManager.getPackageInfo(packageName, 0).versionName
-            } catch (e: Exception) { "0.3.1" }
+            } catch (e: Exception) { "0.3.2" }
             content.addView(bodyText("版本：v$versionName", 15f))
         }
     }
