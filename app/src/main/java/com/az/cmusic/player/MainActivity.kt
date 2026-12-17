@@ -68,6 +68,11 @@ class MainActivity : Activity() {
         return if (id > 0) resources.getDimensionPixelSize(id) else dp(this, 24f)
     }
 
+    private fun navigationBarHeight(): Int {
+        val id = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        return if (id > 0) resources.getDimensionPixelSize(id) else dp(this, 48f)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 同 iOS 全屏：背景铺满状态栏/导航栏后面
@@ -82,6 +87,12 @@ class MainActivity : Activity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+        // 波浪进度随节奏起伏要 Visualizer 采波形，系统要求录音权限；
+        // 不给也能播，波浪走小幅呼吸兜底
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
         }
         root = FrameLayout(this)
         bgView = BackgroundView(this)
@@ -183,15 +194,28 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(this@MainActivity, 24f),
-                statusBarHeight() + dp(this@MainActivity, 26f),
-                dp(this@MainActivity, 24f), dp(this@MainActivity, 10f))
+                statusBarHeight() + dp(this@MainActivity, 2f),
+                dp(this@MainActivity, 24f),
+                navigationBarHeight() + dp(this@MainActivity, 10f))
+            // 真实 insets 到达后以它为准（手势条/三键导航高度不同），
+            // 底部控制行永远在导航栏上方
+            setOnApplyWindowInsetsListener { v, insets ->
+                v.setPadding(dp(this@MainActivity, 24f),
+                    maxOf(statusBarHeight(), insets.systemWindowInsetTop) +
+                        dp(this@MainActivity, 2f),
+                    dp(this@MainActivity, 24f),
+                    insets.systemWindowInsetBottom + dp(this@MainActivity, 10f))
+                insets
+            }
         }
         homeContainer.addView(column, FrameLayout.LayoutParams(-1, -1))
+        column.requestApplyInsets()
 
         // 黑胶居中（点歌名放大歌词时缩小上移）
         val vinylSize = minOf((screenW * 0.68f).toInt(), dp(this, 272f))
         vinyl = VinylView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(vinylSize, vinylSize).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                vinylSize, vinylSize + dp(this@MainActivity, 38f)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
         }
@@ -245,6 +269,28 @@ class MainActivity : Activity() {
         }
         lyricsScroll!!.addView(lyricsBox)
         column.addView(lyricsScroll)
+
+        // 状态提示胶囊：歌词区下方浮动（同 iOS 歌词底部 overlay），负边距叠在
+        // 歌词底边上，不压歌名/副标题；出现时只吃弹性空白，控件不跳
+        msgText = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(this@MainActivity, 12f).toFloat()
+                setColor(0x73000000)
+            }
+            setPadding(dp(this@MainActivity, 12f), dp(this@MainActivity, 6f),
+                dp(this@MainActivity, 12f), dp(this@MainActivity, 6f))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = -dp(this@MainActivity, 38f)
+                leftMargin = dp(this@MainActivity, 24f)
+                rightMargin = dp(this@MainActivity, 24f)
+            }
+        }
+        column.addView(msgText)
 
         // 弹性空白：长屏上把进度/控制锚到底部，歌词不被拉开
         column.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
@@ -362,23 +408,6 @@ class MainActivity : Activity() {
         controlRow.addView(queueBtn)
         column.addView(controlRow)
 
-        // 状态提示（浮动胶囊，不挤布局）
-        msgText = TextView(this).apply {
-            textSize = 12f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = dp(this@MainActivity, 12f).toFloat()
-                setColor(0x73000000)
-            }
-            setPadding(dp(this@MainActivity, 12f), dp(this@MainActivity, 6f),
-                dp(this@MainActivity, 12f), dp(this@MainActivity, 6f))
-            visibility = View.GONE
-        }
-        homeContainer.addView(msgText, FrameLayout.LayoutParams(-2, -2).apply {
-            gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
-            topMargin = (screenH * 0.52f).toInt()
-        })
 
         // 右上角竖排圆图标：账号头像 / 搜索 / 曲库 / 设置（40 圆，间距 10，右 16）
         val sideBar = LinearLayout(this).apply {
@@ -429,7 +458,8 @@ class MainActivity : Activity() {
         val vinylSize = minOf((screenW * 0.68f).toInt(), dp(this, 272f))
         vinyl?.let {
             val target = if (lyricZoom) dp(this, 118f) else vinylSize
-            it.layoutParams = LinearLayout.LayoutParams(target, target).apply {
+            it.layoutParams = LinearLayout.LayoutParams(
+                target, target + dp(this@MainActivity, 38f)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
             }
             it.requestLayout()
@@ -591,6 +621,7 @@ class MainActivity : Activity() {
         vinyl?.invalidate()
         val p = scrubProgress ?: Player.progress
         wave?.progress = p
+        wave?.playing = Player.playing
         wave?.invalidate()
         timeCur?.text = fmtTime(p * Player.duration)
         timeTotal?.text = fmtTime(Player.duration)

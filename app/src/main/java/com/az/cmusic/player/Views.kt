@@ -11,6 +11,7 @@ import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.media.MediaPlayer
+import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -38,9 +39,12 @@ class VinylView(ctx: Context) : View(ctx) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        val density = resources.displayMetrics.density
+        val topSpace = 38f * density
+        val discD = min(width.toFloat(), height - topSpace)
         val cx = width / 2f
-        val cy = height / 2f
-        val r = min(width, height) / 2f * scaleFactor
+        val cy = topSpace + discD / 2f
+        val r = discD / 2f * scaleFactor
         if (r <= 0) return
         // 封面色环境阴影
         paint.shader = RadialGradient(cx, cy, r * 1.18f,
@@ -148,14 +152,19 @@ class VinylView(ctx: Context) : View(ctx) {
     }
 }
 
-// 波浪进度：56 根圆角条，点按/拖动跳转
+// 波浪进度：56 根圆角条，点按/拖动跳转；播放时条高随实时音频电平
+// （Player 的 Visualizer RMS，同 iOS）起伏，暂停落回固定波形停住
 class WaveProgressView(ctx: Context) : View(ctx) {
     var progress = 0.0
     var seedKey = ""
+    var playing = false
     var onSeek: ((Double) -> Unit)? = null
     var onScrub: ((Double?) -> Unit)? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var scrubbing = false
+    private var amp = 0f
+    private var phase = 0.0
+    private var lastFrameMs = 0L
 
     private fun barHeights(): List<Float> {
         var seed = 1469598103934665603L // 同 iOS FNV 种子
@@ -182,15 +191,26 @@ class WaveProgressView(ctx: Context) : View(ctx) {
         val spacing = 3f * d
         val barW = maxOf(2f * d, (width - spacing * (bars.size - 1)) / bars.size)
         val cy = height / 2f
+        // 电平新鲜用真实电平；Visualizer 挂不上/没权限时小幅呼吸兜底（非真实节奏）；
+        // 暂停振幅归零，条高落回固定波形。amp 平滑过渡，暂停是缓落不是硬停
+        val now = SystemClock.elapsedRealtime()
+        val dt = if (lastFrameMs > 0) minOf((now - lastFrameMs) / 1000.0, 0.1) else 0.016
+        lastFrameMs = now
+        val fresh = now - Player.audioLevelAt < 600
+        val target = if (playing) (if (fresh) Player.audioLevel else 0.25f) else 0f
+        amp += (target - amp) * minOf(1.0, dt * 14).toFloat()
+        if (playing) phase += dt * 7
         bars.forEachIndexed { i, hDp ->
             val frac = i.toFloat() / (bars.size - 1)
             paint.color = if (frac <= progress) 0xF2FFFFFF.toInt() else 0x47FFFFFF
-            var h = hDp * d
+            val wave = 1f + amp * (0.35f + 0.55f * sin(phase + i * 0.6).toFloat())
+            var h = (hDp * wave).coerceIn(3f, 36f) * d
             if (scrubbing && abs(frac - progress) < 0.02) h += 6f * d
             val x = i * (barW + spacing)
             canvas.drawRoundRect(RectF(x, cy - h / 2, x + barW, cy + h / 2),
                 barW / 2, barW / 2, paint)
         }
+        if (playing || amp > 0.01f) postInvalidateOnAnimation()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

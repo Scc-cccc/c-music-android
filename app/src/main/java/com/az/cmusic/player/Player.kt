@@ -12,6 +12,8 @@ import android.net.Uri
 import android.media.audiofx.Equalizer
 import android.media.audiofx.PresetReverb
 import android.media.audiofx.Virtualizer
+import android.media.audiofx.Visualizer
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONArray
@@ -19,6 +21,8 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.log10
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 data class EQPreset(val id: String, val label: String, val gains: List<Int>,
@@ -141,6 +145,13 @@ object Player {
     private var playerDidPlay = false
     private var crossfadeTriggeredFor = ""
 
+    private var visualizer: Visualizer? = null
+    private var visualizerSession = -1
+    // 实时音频电平（波浪进度随节奏起伏，同 iOS EQ tap 的 RMS）：Visualizer
+    // 回调线程写、主线程读，归一化 0...1 快攻慢放；audioLevelAt 是最后写入时刻，
+    // 界面靠它判断新鲜度（没录音权限/Visualizer 挂不上时停更，走小幅呼吸兜底）
+    @Volatile var audioLevel = 0f
+    @Volatile var audioLevelAt = 0L
     private var equalizer: Equalizer? = null
     private var virtualizer: Virtualizer? = null
     private var reverb: PresetReverb? = null
@@ -662,8 +673,49 @@ object Player {
         try { mp?.setVolume(1f, 1f) } catch (e: Exception) { }
     }
 
+    // 给当前播放会话挂 Visualizer 采波形算电平。需要 RECORD_AUDIO 权限，
+    // 没给/挂不上就静默失败，波浪走兜底呼吸，不影响播放
+    private fun ensureVisualizer(session: Int) {
+        if (visualizer != null && visualizerSession == session) return
+        try { visualizer?.release() } catch (e: Exception) { }
+        visualizer = null
+        visualizerSession = -1
+        try {
+            val v = Visualizer(session)
+            v.captureSize = Visualizer.getCaptureSizeRange()[0]
+            v.scalingMode = Visualizer.SCALING_MODE_NORMALIZED
+            v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                override fun onWaveFormDataCapture(viz: Visualizer?, waveform: ByteArray?,
+                                                   samplingRate: Int) {
+                    if (waveform == null || waveform.isEmpty()) return
+                    var sum = 0f
+                    for (b in waveform) {
+                        val x = (b.toInt() and 0xFF) - 128
+                        sum += x * x
+                    }
+                    val rms = sqrt(sum / waveform.size) / 128f
+                    val db = 20f * log10(maxOf(rms, 0.00001f))
+                    val norm = ((db + 45f) / 40f).coerceIn(0f, 1f)
+                    val prev = audioLevel
+                    val coeff = if (norm > prev) 0.55f else 0.18f
+                    audioLevel = prev + (norm - prev) * coeff
+                    audioLevelAt = SystemClock.elapsedRealtime()
+                }
+                override fun onFftDataCapture(viz: Visualizer?, fft: ByteArray?,
+                                              samplingRate: Int) { }
+            }, Visualizer.getMaxCaptureRate(), true, false)
+            v.enabled = true
+            visualizer = v
+            visualizerSession = session
+        } catch (e: Exception) {
+            visualizer = null
+            visualizerSession = -1
+        }
+    }
+
     fun applyEQ() {
         val p = mp ?: return
+        ensureVisualizer(p.audioSessionId)
         try {
             val session = p.audioSessionId
             if (equalizer == null) {

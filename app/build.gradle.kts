@@ -11,8 +11,8 @@ android {
         applicationId = "com.az.cmusic.player"
         minSdk = 26
         targetSdk = 34
-        versionCode = 23
-        versionName = "0.3.3"
+        versionCode = 24
+        versionName = "0.3.4"
     }
 
     buildTypes {
