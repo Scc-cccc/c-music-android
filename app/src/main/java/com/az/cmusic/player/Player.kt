@@ -111,13 +111,15 @@ object Player {
             Prefs.putBool("lyricAutoCalib", v)
             if (!v) calibAdvanceTarget = 0.0
             else {
-                val saved = song?.id?.let { calibSaved[it] }
+                val saved = song?.let { calibSaved[calibKey(it)] }
                 calibAdvanceTarget = saved ?: 0.0
                 calibDone = saved != null
             }
             notifyChange()
         }
     private val calibSaved = HashMap<String, Double>()
+    // 校准值按 歌曲id+音质 存：换音质可能换音频版本，旧偏移不沿用
+    private fun calibKey(s: Song) = s.id + "|" + quality
     private var calibSongId = ""
     private var calibAdvanceTarget = 0.0
     private var calibAdvanceApplied = 0.0
@@ -186,6 +188,8 @@ object Player {
     private var interruptedSongId = ""
     private var interruptedPosition = 0.0
     private var pendingSeek: Double? = null
+    private var pendingSeekSongId = ""
+    private var seekCorrectAttempts = 0
     // 显示位置锚点：tick 时用 MediaPlayer 位置校准，tick 之间按墙钟插值，
     // 歌词高亮/染色不被 50ms 步进拖住；seek 后保持目标位置直到播放器
     // 真正落到目标附近（seek 完成前 currentPosition 还报旧位置，旧版会
@@ -272,16 +276,22 @@ object Player {
         // 否则新歌歌词会按旧歌位置乱跳（旧版系统性错位来源之一）
         if (p != null && loadedSongId == song?.id) {
             try {
-                if (p.duration > 0) duration = p.duration / 1000.0
+                if (p.duration > 0) {
+                    duration = p.duration / 1000.0
+                    // VBR/流式时长先估后准：实际时长变了就重查缩放
+                    // (maybeAlignLyrics 内部有 0.5 秒变化门槛，不反复缩放)
+                    maybeAlignLyrics()
+                }
                 val rawPos = p.currentPosition / 1000.0
                 if (seekHoldTarget >= 0 &&
-                    kotlin.math.abs(rawPos - seekHoldTarget) > 0.35 &&
                     SystemClock.elapsedRealtime() < seekHoldUntil) {
-                    // seek 还没落点：显示从目标处按墙钟继续走（旧版冻结在
-                    // 目标最多 1.5 秒再跳），锚点不被旧位置污染
-                    position = if (playing) seekHoldTarget +
-                        (SystemClock.elapsedRealtime() - posAnchorAt) / 1000.0
-                    else seekHoldTarget
+                    // seek 还没落点(onSeekComplete 未到)：显示冻结在目标句，
+                    // 不按墙钟抢跑。旧版从目标按墙钟走，流式 seek 落点要
+                    // 1 秒以上时歌词先跑 1 秒、落点后又跳回；且旧版靠
+                    // currentPosition 接近目标 0.35 秒猜测释放，落点前
+                    // 旧位置路过目标附近会误释放。释放只认 seek-complete
+                    // 回调(onSeekLanded)，4 秒超时兜底认 rawPos 为真。
+                    position = seekHoldTarget
                 } else {
                     seekHoldTarget = -1.0
                     position = rawPos
@@ -303,7 +313,8 @@ object Player {
                     }
                     lastTickAt = now
                     val cf = crossfadeSec
-                    if (cf > 0 && duration > cf + 1 && duration - position <= cf &&
+                    if (cf > 0 && seekHoldTarget < 0 && duration > cf + 1 &&
+                        duration - position <= cf &&
                         crossfadeTriggeredFor != loadedSongId + index) {
                         val hasNext = repeatMode == 1 || shuffle || repeatMode == 2 || index < queue.size - 1
                         if (hasNext) {
@@ -326,17 +337,18 @@ object Player {
             // 不按墙钟空跑（旧版缓冲多久歌词就先跑多久再跳回）
             if (loadedSongId != song?.id) return position
             if (seekHoldTarget >= 0) {
-                if (!playing) return seekHoldTarget
-                val held = seekHoldTarget +
-                    (SystemClock.elapsedRealtime() - posAnchorAt) / 1000.0
-                val cap = if (duration > 0) duration else held
-                return held.coerceIn(0.0, cap)
+                // seek 落点前冻结在目标：点哪句亮哪句，音频落点
+                // (onSeekComplete)后从真实位置继续，不抢跑不跳回
+                return seekHoldTarget
             }
             if (!playing || posAnchorAt == 0L) return position
             val est = posAnchor +
                 (SystemClock.elapsedRealtime() - posAnchorAt) / 1000.0
             val cap = if (duration > 0) duration else est
-            return est.coerceIn(0.0, cap)
+            // tick 每 50ms 用 currentPosition 强制校准锚点；插值最多
+            // 超前锚点 0.35 秒，主线程卡顿/缓冲停滞时冻结等下个 tick，
+            // 不按墙钟空跑再跳回
+            return est.coerceIn(0.0, minOf(cap, posAnchor + 0.35))
         }
     // 歌词判定时间：自动校准偏移只在这里叠加一次。主界面高亮/染色、
     // 桌面小组件、悬浮窗、通知栏都经 currentLyricIndex/currentLyric 走
@@ -393,12 +405,13 @@ object Player {
         return ((now - line.time) / (end - line.time)).coerceIn(0.0, 1.0)
     }
 
+    // 累计听歌时长精确到秒：X小时Y分Z秒 / X分Z秒 / Z秒
     fun listenTimeText(): String {
         val s = totalListenSec.toInt()
         return when {
-            s < 60 -> "$s 秒"
-            s < 3600 -> "${s / 60} 分钟"
-            else -> "${s / 3600} 小时 ${s % 3600 / 60} 分钟"
+            s < 60 -> "$s秒"
+            s < 3600 -> "${s / 60}分${s % 60}秒"
+            else -> "${s / 3600}小时${s % 3600 / 60}分${s % 60}秒"
         }
     }
 
@@ -531,12 +544,9 @@ object Player {
         if (p != null && loadedSongId == cur.id) {
             try {
                 if (interruptedSongId == cur.id && abs(position - interruptedPosition) > 2) {
-                    preciseSeek(p, interruptedPosition)
                     position = interruptedPosition
-                    posAnchor = interruptedPosition
-                    posAnchorAt = SystemClock.elapsedRealtime()
-                    seekHoldTarget = interruptedPosition
-                    seekHoldUntil = SystemClock.elapsedRealtime() + 1500
+                    beginSeekHold(interruptedPosition)
+                    preciseSeek(p, interruptedPosition)
                 }
                 // 恢复播放前锚点归零计时：旧版 posAnchorAt 停在暂停前，
                 // positionPrecise 会把暂停时长全算进去冲到结尾再跳回
@@ -693,23 +703,67 @@ object Player {
         }
     }
 
+    // 进入 seek 等待：显示冻结在目标，等 onSeekComplete 确认落点。
+    // 超时 4 秒(流式 seek 要拉分片，旧版 1.5 秒不够，超时后显示被
+    // 拽回旧位置再跳回来，看着像点歌词对不上)。
+    private fun beginSeekHold(target: Double) {
+        posAnchor = target
+        posAnchorAt = SystemClock.elapsedRealtime()
+        seekHoldTarget = target
+        seekHoldUntil = SystemClock.elapsedRealtime() + 4000
+    }
+
+    // seek 真正落点：以播放器真实位置为锚。落点误差 >0.45 秒时
+    // (VBR/流式 seek 按字节估算落点)按误差反向补偿再 seek 一次，
+    // 只纠正一次防循环；纠正后仍偏就认真实位置，歌词跟音频走，
+    // 不跟目标走——显示与声音一致优先于落点精确。
+    private fun onSeekLanded(p: MediaPlayer) {
+        if (mp !== p || loadedSongId != song?.id) return
+        val target = seekHoldTarget
+        if (target < 0) return
+        val landed = try { p.currentPosition / 1000.0 } catch (e: Exception) { return }
+        val err = landed - target
+        // 连点歌词时上一笔 seek 的 complete 可能晚到，落点离当前目标
+        // 很远说明是过期回调，忽略它继续等最新一笔(超时兜底释放)
+        if (abs(err) > 5.0) return
+        if (abs(err) > 0.45 && abs(err) <= 5.0 && seekCorrectAttempts < 1) {
+            seekCorrectAttempts++
+            beginSeekHold(target)
+            preciseSeek(p, (target - err).coerceAtLeast(0.0))
+            return
+        }
+        seekHoldTarget = -1.0
+        position = landed
+        posAnchor = landed
+        posAnchorAt = SystemClock.elapsedRealtime()
+        notifyChange()
+    }
+
     fun seek(sec: Double) {
         val target = if (duration > 0) sec.coerceIn(0.0, duration)
                      else maxOf(0.0, sec)
         position = target
-        posAnchor = target
-        posAnchorAt = SystemClock.elapsedRealtime()
-        seekHoldTarget = target
-        seekHoldUntil = SystemClock.elapsedRealtime() + 1500
+        seekCorrectAttempts = 0
+        beginSeekHold(target)
         val p = mp
         if (p != null && loadedSongId == song?.id) {
-            try { preciseSeek(p, target) } catch (e: Exception) { pendingSeek = target }
-        } else pendingSeek = target
+            try { preciseSeek(p, target) } catch (e: Exception) {
+                pendingSeek = target; pendingSeekSongId = song?.id ?: ""
+            }
+        } else {
+            // 还没加载(解析/缓冲中)：pending 绑当前歌曲 id，换歌即失效，
+            // 不把上一首的 seek 目标带到下一首 prepared 时执行
+            pendingSeek = target; pendingSeekSongId = song?.id ?: ""
+        }
         notifyChange()
     }
 
     fun seekToLyric(line: LyricLine) {
-        // 该句在真实时间 line.time - 校准量 时亮起，落点与显示一致
+        // 切歌解析期间 lyricLines 还是上一首的，点它不能 seek 到新歌
+        if (loadedSongId != song?.id) return
+        // 校准只叠加一次：lyricNow = 位置 + applied，该句在真实时间
+        // line.time - applied 时亮起，seek 目标减一次 applied 即可，
+        // 不双重偏移。落点后 onSeekLanded 以真实位置为锚。
         seek(line.time - calibAdvanceApplied)
         if (!playing) resumeCurrent()
     }
@@ -725,11 +779,14 @@ object Player {
         posAnchor = resumeAt
         posAnchorAt = SystemClock.elapsedRealtime()
         seekHoldTarget = -1.0
-        if (calibSongId != cur.id) {
-            // 换歌：包络清零；这首测过就直接用存下的偏移（立即生效不滑动）
-            calibSongId = cur.id
+        if (pendingSeekSongId != cur.id) {
+            pendingSeek = null; pendingSeekSongId = ""
+        }
+        if (calibSongId != calibKey(cur)) {
+            // 换歌(或换音质)：包络清零；测过就直接用存下的偏移（立即生效不滑动）
+            calibSongId = calibKey(cur)
             envPos.clear(); envVal.clear()
-            val saved = calibSaved[cur.id]
+            val saved = calibSaved[calibKey(cur)]
             calibDone = saved != null
             calibAdvanceTarget = if (autoCalibEnabled) (saved ?: 0.0) else 0.0
             calibAdvanceApplied = calibAdvanceTarget
@@ -807,6 +864,7 @@ object Player {
             newPlayer.setOnCompletionListener {
                 if (mp === newPlayer) onTrackEnded()
             }
+            newPlayer.setOnSeekCompleteListener { p -> onSeekLanded(p) }
             newPlayer.setOnErrorListener { _, _, _ ->
                 if (mp === newPlayer && !playerDidPlay && autoSkipCount < 5 && queue.size > 1) {
                     autoSkipCount++
@@ -824,15 +882,22 @@ object Player {
                 mp = p
                 loadedSongId = cur.id
                 duration = p.duration / 1000.0
-                val seekTo = pendingSeek ?: resumeAt
-                pendingSeek = null
-                if (seekTo > 0) preciseSeek(p, seekTo)
+                // pending 只认绑定的这首歌，别首的残留目标不执行
+                val seekTo = (if (pendingSeekSongId == cur.id) pendingSeek
+                              else null) ?: resumeAt
+                pendingSeek = null; pendingSeekSongId = ""
+                seekCorrectAttempts = 0
                 // 无论是否 seek 都重置锚点：旧版 seekTo=0 时锚点停在
                 // 解析开始时刻，positionPrecise 把缓冲时长算进位置
-                position = seekTo; posAnchor = seekTo
-                posAnchorAt = SystemClock.elapsedRealtime()
-                seekHoldTarget = if (seekTo > 0) seekTo else -1.0
-                seekHoldUntil = SystemClock.elapsedRealtime() + 1500
+                position = seekTo
+                if (seekTo > 0) {
+                    beginSeekHold(seekTo)
+                    preciseSeek(p, seekTo)
+                } else {
+                    posAnchor = seekTo
+                    posAnchorAt = SystemClock.elapsedRealtime()
+                    seekHoldTarget = -1.0
+                }
                 loadLyrics(cur)
                 if (cf > 0 && old != null && old !== p) {
                     finishFade()
@@ -1173,8 +1238,11 @@ object Player {
                 PackageManager.PERMISSION_GRANTED
 
     private fun loadCalibSaved() {
+        // 版本标记清旧值：0.3.6 及以前的校准可能校错(伴奏起势误判为
+        // 人声句首)，整表作废删除，只认 V2 新门槛测出的值
+        Prefs.remove("lyricAutoAdvance")
         try {
-            val raw = Prefs.getString("lyricAutoAdvance")
+            val raw = Prefs.getString("lyricAutoAdvanceV2")
             if (raw.isEmpty()) return
             val obj = JSONObject(raw)
             val keys = obj.keys()
@@ -1194,7 +1262,7 @@ object Player {
         }
         val obj = JSONObject()
         for ((k, v) in calibSaved) obj.put(k, v)
-        Prefs.putString("lyricAutoAdvance", obj.toString())
+        Prefs.putString("lyricAutoAdvanceV2", obj.toString())
     }
 
     // 设置里只读显示用
@@ -1215,7 +1283,7 @@ object Player {
 
     fun recalibrateCurrentSong() {
         val cur = song ?: return
-        calibSaved.remove(cur.id)
+        calibSaved.remove(calibKey(cur))
         saveCalibSaved()
         calibAdvanceTarget = 0.0
         calibDone = false
@@ -1259,13 +1327,14 @@ object Player {
         val valSnap = ArrayList(envVal)
         val linesSnap = lyricLines
         val songId = cur.id
+        val key = calibKey(cur)
         io.execute {
             val result = scoreCalibration(posSnap, valSnap, linesSnap)
             main.post {
                 calibScoring = false
                 if (song?.id != songId || !autoCalibEnabled) return@post
                 if (result != null) {
-                    calibSaved[songId] = result
+                    calibSaved[key] = result
                     saveCalibSaved()
                     calibDone = true
                     calibAdvanceTarget = result // tick 里平滑滑过去
@@ -1285,6 +1354,8 @@ object Player {
     // 与非相邻次优差距>=0.03；|最优|>=0.35 时还要明显优于 0 偏移
     // （>=0.04）；奇偶句分半各自最优与整体最优差<=0.35（防单段巧合）。
     // 打分带 |δ| 小惩罚，平局偏向 0。
+    // 注(0.3.7)：az 反馈点歌词 seek 后才对不上，主因在 seek 路径，
+    // 校准门槛本版不动；仅清掉旧存值(见 loadCalibSaved)重新测。
     private fun scoreCalibration(pos: List<Double>, vals: List<Float>,
                                  lines: List<LyricLine>): Double? {
         if (pos.size < 400) return null
