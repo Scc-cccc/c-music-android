@@ -409,7 +409,7 @@ object Player {
     fun listenTimeText(): String {
         val s = totalListenSec.toInt()
         return when {
-            s < 60 -> "$s秒"
+            s < 60 -> "${s}秒"
             s < 3600 -> "${s / 60}分${s % 60}秒"
             else -> "${s / 3600}小时${s % 3600 / 60}分${s % 60}秒"
         }
