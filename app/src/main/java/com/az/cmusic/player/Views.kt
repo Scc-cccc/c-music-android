@@ -31,7 +31,7 @@ fun dp(ctx: Context, v: Float): Int = (v * ctx.resources.displayMetrics.density)
 // 黑胶：深色径向渐变盘面 + 纹路 + 分隔带 + 斜向光泽 + 中心封面 + 金属唱臂，播放旋转
 class VinylView(ctx: Context) : View(ctx) {
     var cover: Bitmap? = null
-    var colors: List<String> = listOf("2A2A2E", "1C1C20", "101012")
+    var colors: List<String> = listOf("312E81", "7C3AED", "0EA5E9")
     var rotationDeg = 0f
     var scaleFactor = 1f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -44,7 +44,7 @@ class VinylView(ctx: Context) : View(ctx) {
         if (r <= 0) return
         // 封面色环境阴影
         paint.shader = RadialGradient(cx, cy, r * 1.18f,
-            intArrayOf(hexColor(colors.firstOrNull() ?: "2A2A2E") and 0x66FFFFFF.toInt()
+            intArrayOf(hexColor(colors.firstOrNull() ?: "312E81") and 0x66FFFFFF.toInt()
                 or 0x66000000, Color.TRANSPARENT),
             null, Shader.TileMode.CLAMP)
         canvas.drawCircle(cx, cy, r * 1.18f, paint)
@@ -106,10 +106,6 @@ class VinylView(ctx: Context) : View(ctx) {
                 colors.map { hexColor(it) }.toIntArray(), null, Shader.TileMode.CLAMP)
             canvas.drawCircle(cx, cy, cr, paint)
             paint.shader = null
-            paint.color = Color.WHITE
-            paint.textSize = cr * 0.7f
-            paint.textAlign = Paint.Align.CENTER
-            canvas.drawText("♪", cx, cy + cr * 0.25f, paint)
         }
         // 金属环 + 中心孔
         paint.style = Paint.Style.STROKE
@@ -245,9 +241,10 @@ class BackgroundView(ctx: Context) : FrameLayout(ctx) {
 
     fun showDefault(colors: List<String>) {
         stopVideo()
+        shade.visibility = GONE
         imageView.setImageBitmap(null)
         background = null
-        mesh.colors = if (colors.isEmpty()) listOf("141416", "1C1C20", "101012") else colors
+        mesh.colors = if (colors.isEmpty()) listOf("312E81", "7C3AED", "0EA5E9") else colors
         mesh.visibility = VISIBLE
         mesh.invalidate()
         imageView.visibility = GONE
@@ -256,6 +253,7 @@ class BackgroundView(ctx: Context) : FrameLayout(ctx) {
 
     fun showImage(bmp: Bitmap, unit: Float = 1f) {
         stopVideo()
+        shade.visibility = VISIBLE
         mesh.visibility = GONE
         background = null
         setBackgroundColor(Color.BLACK)
@@ -265,6 +263,7 @@ class BackgroundView(ctx: Context) : FrameLayout(ctx) {
     }
 
     fun showVideo(path: String, unit: Float = 1f) {
+        shade.visibility = VISIBLE
         mesh.visibility = GONE
         background = null
         setBackgroundColor(Color.BLACK)
@@ -487,6 +486,59 @@ class IconView(ctx: Context, var icon: String, var tint: Int = Color.WHITE) : Vi
                 paint.style = Paint.Style.FILL
                 tri(0.62f, 0.08f, 0.84f, 0.26f, 0.58f, 0.32f)
             }
+            "noteList" -> {
+                bar(0.18f, 0.3f, 0.34f, 0.07f); bar(0.18f, 0.465f, 0.34f, 0.07f)
+                bar(0.18f, 0.63f, 0.34f, 0.07f)
+                stroke(0.07f)
+                canvas.drawLine(x(0.72f), y(0.26f), x(0.72f), y(0.64f), paint)
+                paint.style = Paint.Style.FILL
+                canvas.save(); canvas.rotate(-18f, x(0.62f), y(0.68f))
+                canvas.drawOval(RectF(x(0.5f), y(0.6f), x(0.74f), y(0.76f)), paint)
+                canvas.restore()
+                tri(0.72f, 0.26f, 0.88f, 0.34f, 0.72f, 0.42f)
+            }
+            "clockFill" -> {
+                canvas.drawCircle(cx, cy, s * 0.36f, paint)
+                paint.color = Color.parseColor("#121212")
+                stroke(0.07f)
+                canvas.drawLine(cx, cy, cx, y(0.3f), paint)
+                canvas.drawLine(cx, cy, x(0.65f), cy, paint)
+            }
+            "cloudFill" -> {
+                canvas.drawCircle(x(0.38f), y(0.6f), s * 0.17f, paint)
+                canvas.drawCircle(x(0.56f), y(0.48f), s * 0.21f, paint)
+                canvas.drawCircle(x(0.68f), y(0.62f), s * 0.14f, paint)
+                bar(0.24f, 0.58f, 0.56f, 0.2f)
+            }
+            "qCircle" -> {
+                canvas.drawCircle(cx, cy, s * 0.38f, paint)
+                paint.color = Color.parseColor("#121212")
+                paint.textSize = s * 0.52f
+                paint.textAlign = Paint.Align.CENTER
+                paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+                canvas.drawText("Q", cx, cy + s * 0.19f, paint)
+            }
+            "dog" -> {
+                // 简化狗头：双耳 + 脸 + 鼻
+                canvas.drawOval(RectF(x(0.16f), y(0.2f), x(0.36f), y(0.52f)), paint)
+                canvas.drawOval(RectF(x(0.64f), y(0.2f), x(0.84f), y(0.52f)), paint)
+                canvas.drawOval(RectF(x(0.24f), y(0.26f), x(0.76f), y(0.84f)), paint)
+                paint.color = Color.parseColor("#121212")
+                canvas.drawCircle(x(0.4f), y(0.5f), s * 0.045f, paint)
+                canvas.drawCircle(x(0.6f), y(0.5f), s * 0.045f, paint)
+                canvas.drawOval(RectF(x(0.44f), y(0.6f), x(0.56f), y(0.7f)), paint)
+            }
+            "qrcode" -> {
+                stroke(0.07f)
+                canvas.drawRect(RectF(x(0.18f), y(0.18f), x(0.44f), y(0.44f)), paint)
+                canvas.drawRect(RectF(x(0.56f), y(0.18f), x(0.82f), y(0.44f)), paint)
+                canvas.drawRect(RectF(x(0.18f), y(0.56f), x(0.44f), y(0.82f)), paint)
+                paint.style = Paint.Style.FILL
+                bar(0.26f, 0.26f, 0.1f, 0.1f); bar(0.64f, 0.26f, 0.1f, 0.1f)
+                bar(0.26f, 0.64f, 0.1f, 0.1f)
+                bar(0.56f, 0.56f, 0.1f, 0.1f); bar(0.72f, 0.72f, 0.1f, 0.1f)
+                bar(0.72f, 0.56f, 0.1f, 0.1f); bar(0.56f, 0.72f, 0.1f, 0.1f)
+            }
             "close" -> {
                 stroke(0.09f)
                 canvas.drawLine(x(0.3f), y(0.3f), x(0.7f), y(0.7f), paint)
@@ -499,23 +551,43 @@ class IconView(ctx: Context, var icon: String, var tint: Int = Color.WHITE) : Vi
 
 // 封面取色 mesh 背景：同 iOS MeshBG——底色 + 几团大模糊色圆
 class MeshView(ctx: Context) : View(ctx) {
-    var colors: List<String> = listOf("141416", "1C1C20", "101012")
+    var colors: List<String> = listOf("312E81", "7C3AED", "0EA5E9")
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var phase = 0f
+    private val animator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 6000
+        repeatMode = android.animation.ValueAnimator.REVERSE
+        repeatCount = android.animation.ValueAnimator.INFINITE
+        interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+        addUpdateListener { phase = it.animatedValue as Float; invalidate() }
+    }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!animator.isStarted) animator.start()
+    }
+    override fun onDetachedFromWindow() {
+        animator.cancel()
+        super.onDetachedFromWindow()
+    }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val cols = if (colors.isEmpty()) listOf("141416", "1C1C20", "101012") else colors
+        val cols = if (colors.isEmpty()) listOf("312E81", "7C3AED", "0EA5E9") else colors
         canvas.drawColor(hexColor(cols.first()))
         val d = resources.displayMetrics.density
+        val drift = (phase - 0.5f) * 90f * d
         val spots = listOf(
             Triple(0.18f, 0.16f, 0), Triple(0.85f, 0.3f, 1),
             Triple(0.25f, 0.72f, 2), Triple(0.8f, 0.88f, 1))
-        for ((fx, fy, idx) in spots) {
+        for ((i, spot) in spots.withIndex()) {
+            val (fx, fy, idx) = spot
             val c = hexColor(cols[idx % cols.size])
             val r = 260f * d
-            paint.shader = RadialGradient(width * fx, height * fy, r,
+            val ox = if (i % 2 == 0) drift else -drift
+            val oy = if (i % 2 == 0) -drift * 0.78f else drift * 0.78f
+            paint.shader = RadialGradient(width * fx + ox, height * fy + oy, r,
                 intArrayOf((c and 0x00FFFFFF) or 0xBF000000.toInt(), c and 0x00FFFFFF),
                 null, Shader.TileMode.CLAMP)
-            canvas.drawCircle(width * fx, height * fy, r, paint)
+            canvas.drawCircle(width * fx + ox, height * fy + oy, r, paint)
         }
         paint.shader = null
     }
