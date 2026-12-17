@@ -1,6 +1,7 @@
 package com.az.cmusic.player
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -99,6 +100,41 @@ object Player {
         get() = Prefs.getString("lyricProgressColor", "30D158")
             .ifEmpty { "30D158" }
         set(v) { Prefs.putString("lyricProgressColor", v); notifyChange() }
+    // 歌词自动校准（与 iOS 同口径）：calibAdvance 正 = 歌词提前显示，
+    // 歌词判定时间 lyricNow = 真实播放位置 + calibAdvanceApplied，只在
+    // lyricNow 一处叠加（主界面/小组件/悬浮窗/点歌词全走它，不双重叠加）。
+    // 无手动滑杆：偏移由 Visualizer 能量包络与句首相关对齐测出，
+    // 置信度不足保持 0，测准后按歌曲 id 持久化，下次直接用。
+    var autoCalibEnabled: Boolean
+        get() = Prefs.getBool("lyricAutoCalib", true)
+        set(v) {
+            Prefs.putBool("lyricAutoCalib", v)
+            if (!v) calibAdvanceTarget = 0.0
+            else {
+                val saved = song?.id?.let { calibSaved[it] }
+                calibAdvanceTarget = saved ?: 0.0
+                calibDone = saved != null
+            }
+            notifyChange()
+        }
+    private val calibSaved = HashMap<String, Double>()
+    private var calibSongId = ""
+    private var calibAdvanceTarget = 0.0
+    private var calibAdvanceApplied = 0.0
+    private var calibDone = false
+    private var calibScoring = false
+    private var calibNextScoreSpan = 40.0
+    private var calibTickCount = 0
+    // 能量包络：tick(50ms) 采样 Visualizer 原始电平，按播放位置打戳；
+    // seek 后旧点仍按位置有效（重播同位置的点在分箱时取平均）
+    private val envPos = ArrayList<Double>()
+    private val envVal = ArrayList<Float>()
+    // 歌词原始时间轴与时长比缩放（同 iOS maybeAlignLyrics）：音源音频与
+    // 歌词版本时长差得多时整轴缩放，原始轴留着避免反复缩放叠加
+    private var lyricBaseLines: List<LyricLine> = emptyList()
+    private var lyricScale = 1.0
+    private var lyricAlignSongId = ""
+    private var lyricAlignCheckedDuration = 0.0
     var eqEnabled: Boolean
         get() = Prefs.getBool("eqEnabled", true)
         set(v) { Prefs.putBool("eqEnabled", v); applyEQ() }
@@ -169,6 +205,9 @@ object Player {
     // 界面靠它判断新鲜度（没录音权限/Visualizer 挂不上时停更，走小幅呼吸兜底）
     @Volatile var audioLevel = 0f
     @Volatile var audioLevelAt = 0L
+    // 未平滑的原始电平（自动校准包络用，平滑会抹掉句首上升沿）
+    @Volatile var rawAudioLevel = 0f
+    @Volatile var rawAudioLevelAt = 0L
     private var equalizer: Equalizer? = null
     private var virtualizer: Virtualizer? = null
     private var reverb: PresetReverb? = null
@@ -187,6 +226,7 @@ object Player {
         favSongs = loadSongs("favSongs")
         sources = Prefs.getStringList("sources")
         totalListenSec = Prefs.getDouble("totalListenSec", 0.0)
+        loadCalibSaved()
         if (shuffle && repeatMode != 0) repeatMode = 0
         if (bgMode != "default" && bgFile() == null) { bgMode = "default"; bgFileName = "" }
         audioManager = appCtx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -212,18 +252,36 @@ object Player {
     }
 
     private fun tick() {
+        calibTickCount++
+        // 校准偏移平滑应用：播放中测出新偏移时约 0.6 秒滑过去，不跳句
+        if (calibAdvanceApplied != calibAdvanceTarget) {
+            val diff = calibAdvanceTarget - calibAdvanceApplied
+            calibAdvanceApplied =
+                if (abs(diff) < 0.005) calibAdvanceTarget
+                else calibAdvanceApplied + diff * 0.08
+        }
+        // 权限后给/Visualizer 挂失败时定期重试（不弹骚扰窗，静默恢复）
+        if (visualizer == null && playing && calibTickCount % 40 == 0 &&
+            loadedSongId == song?.id && hasRecordAudio()) {
+            mp?.let { ensureVisualizer(it.audioSessionId) }
+        }
+        sampleEnvelope()
+        if (calibTickCount % 100 == 0) maybeScoreCalibration()
         val p = mp
-        if (p != null) {
+        // 切歌解析/准备期间 mp 还是上一首：它的位置不能写进新歌，
+        // 否则新歌歌词会按旧歌位置乱跳（旧版系统性错位来源之一）
+        if (p != null && loadedSongId == song?.id) {
             try {
                 if (p.duration > 0) duration = p.duration / 1000.0
                 val rawPos = p.currentPosition / 1000.0
                 if (seekHoldTarget >= 0 &&
                     kotlin.math.abs(rawPos - seekHoldTarget) > 0.35 &&
                     SystemClock.elapsedRealtime() < seekHoldUntil) {
-                    // seek 还没落点：显示保持在目标处，锚点不被旧位置污染
-                    position = seekHoldTarget
-                    posAnchor = seekHoldTarget
-                    posAnchorAt = SystemClock.elapsedRealtime()
+                    // seek 还没落点：显示从目标处按墙钟继续走（旧版冻结在
+                    // 目标最多 1.5 秒再跳），锚点不被旧位置污染
+                    position = if (playing) seekHoldTarget +
+                        (SystemClock.elapsedRealtime() - posAnchorAt) / 1000.0
+                    else seekHoldTarget
                 } else {
                     seekHoldTarget = -1.0
                     position = rawPos
@@ -264,16 +322,31 @@ object Player {
     // 插值后的显示位置：播放中 = 锚点 + 墙钟流逝，暂停/seek 保持时 = 锚点
     val positionPrecise: Double
         get() {
-            if (seekHoldTarget >= 0) return seekHoldTarget
+            // 新歌还没加载进播放器（解析/缓冲中）位置冻结在起点，
+            // 不按墙钟空跑（旧版缓冲多久歌词就先跑多久再跳回）
+            if (loadedSongId != song?.id) return position
+            if (seekHoldTarget >= 0) {
+                if (!playing) return seekHoldTarget
+                val held = seekHoldTarget +
+                    (SystemClock.elapsedRealtime() - posAnchorAt) / 1000.0
+                val cap = if (duration > 0) duration else held
+                return held.coerceIn(0.0, cap)
+            }
             if (!playing || posAnchorAt == 0L) return position
             val est = posAnchor +
                 (SystemClock.elapsedRealtime() - posAnchorAt) / 1000.0
             val cap = if (duration > 0) duration else est
             return est.coerceIn(0.0, cap)
         }
+    // 歌词判定时间：自动校准偏移只在这里叠加一次。主界面高亮/染色、
+    // 桌面小组件、悬浮窗、通知栏都经 currentLyricIndex/currentLyric 走
+    // 这里；点歌词 seek 用 line.time - applied 反推落点，同一口径。
+    // [offset:] 已在解析时烘进句时间，时长比缩放烘进 lyricLines，
+    // 校准量在两者之上以 lyricNow 形式叠加，顺序固定不重复。
+    val lyricNow: Double get() = positionPrecise + calibAdvanceApplied
     val currentLyricIndex: Int
         get() {
-            val now = positionPrecise
+            val now = lyricNow
             var lo = 0; var hi = lyricLines.size - 1; var ans = -1
             while (lo <= hi) {
                 val mid = (lo + hi) / 2
@@ -292,7 +365,7 @@ object Player {
     // 免得一句染半分钟
     fun lyricLineProgress(index: Int): Double {
         val line = lyricLines.getOrNull(index) ?: return 0.0
-        val now = positionPrecise
+        val now = lyricNow
         if (now <= line.time) return 0.0
         if (line.words.isNotEmpty()) {
             val total = line.words.sumOf { it.text.length }
@@ -465,6 +538,10 @@ object Player {
                     seekHoldTarget = interruptedPosition
                     seekHoldUntil = SystemClock.elapsedRealtime() + 1500
                 }
+                // 恢复播放前锚点归零计时：旧版 posAnchorAt 停在暂停前，
+                // positionPrecise 会把暂停时长全算进去冲到结尾再跳回
+                posAnchor = position
+                posAnchorAt = SystemClock.elapsedRealtime()
                 p.start()
                 playing = true
                 msg = ""
@@ -527,6 +604,15 @@ object Player {
     }
 
     private fun pauseInternal(interrupted: Boolean) {
+        // 暂停瞬间快照真实位置，歌词停在听到的那一句（不等下个 tick）
+        try {
+            val p = mp
+            if (p != null && loadedSongId == song?.id && seekHoldTarget < 0) {
+                position = p.currentPosition / 1000.0
+                posAnchor = position
+                posAnchorAt = SystemClock.elapsedRealtime()
+            }
+        } catch (e: Exception) { }
         try { mp?.pause() } catch (e: Exception) { }
         finishFade()
         playing = false
@@ -623,7 +709,8 @@ object Player {
     }
 
     fun seekToLyric(line: LyricLine) {
-        seek(line.time)
+        // 该句在真实时间 line.time - 校准量 时亮起，落点与显示一致
+        seek(line.time - calibAdvanceApplied)
         if (!playing) resumeCurrent()
     }
 
@@ -638,7 +725,18 @@ object Player {
         posAnchor = resumeAt
         posAnchorAt = SystemClock.elapsedRealtime()
         seekHoldTarget = -1.0
-        loadLyrics(cur)
+        if (calibSongId != cur.id) {
+            // 换歌：包络清零；这首测过就直接用存下的偏移（立即生效不滑动）
+            calibSongId = cur.id
+            envPos.clear(); envVal.clear()
+            val saved = calibSaved[cur.id]
+            calibDone = saved != null
+            calibAdvanceTarget = if (autoCalibEnabled) (saved ?: 0.0) else 0.0
+            calibAdvanceApplied = calibAdvanceTarget
+            calibNextScoreSpan = 40.0
+        }
+        // 歌词等新音频真正 prepared 再切：旧版在解析阶段就换上新歌词，
+        // crossfade/缓冲期间新歌词盖在旧歌声音上，系统性抢跑数秒
         loadCover(cur)
         notifyChange()
         val targetId = cur.id
@@ -728,7 +826,14 @@ object Player {
                 duration = p.duration / 1000.0
                 val seekTo = pendingSeek ?: resumeAt
                 pendingSeek = null
-                if (seekTo > 0) { preciseSeek(p, seekTo); position = seekTo; posAnchor = seekTo; posAnchorAt = SystemClock.elapsedRealtime(); seekHoldTarget = seekTo; seekHoldUntil = SystemClock.elapsedRealtime() + 1500 }
+                if (seekTo > 0) preciseSeek(p, seekTo)
+                // 无论是否 seek 都重置锚点：旧版 seekTo=0 时锚点停在
+                // 解析开始时刻，positionPrecise 把缓冲时长算进位置
+                position = seekTo; posAnchor = seekTo
+                posAnchorAt = SystemClock.elapsedRealtime()
+                seekHoldTarget = if (seekTo > 0) seekTo else -1.0
+                seekHoldUntil = SystemClock.elapsedRealtime() + 1500
+                loadLyrics(cur)
                 if (cf > 0 && old != null && old !== p) {
                     finishFade()
                     outgoing = old
@@ -805,6 +910,8 @@ object Player {
                     val rms = sqrt(sum / waveform.size) / 128f
                     val db = 20f * log10(maxOf(rms, 0.00001f))
                     val norm = ((db + 45f) / 40f).coerceIn(0f, 1f)
+                    rawAudioLevel = norm
+                    rawAudioLevelAt = SystemClock.elapsedRealtime()
                     val prev = audioLevel
                     val coeff = if (norm > prev) 0.55f else 0.18f
                     audioLevel = prev + (norm - prev) * coeff
@@ -864,23 +971,280 @@ object Player {
     private fun loadLyrics(cur: Song) {
         val cached = lyricCache[cur.id]
         if (cached != null) {
-            lyricLines = cached
+            setLyricBase(cached)
             lyricMsg = if (cached.isEmpty()) "暂无歌词" else ""
             return
         }
-        lyricLines = emptyList()
+        setLyricBase(emptyList())
         lyricMsg = "歌词加载中…"
         io.execute {
             val lines = LyricsAPI.fetch(cur)
             lyricCache[cur.id] = lines
             main.post {
                 if (song?.id == cur.id) {
-                    lyricLines = lines
+                    setLyricBase(lines)
                     lyricMsg = if (lines.isEmpty()) "暂无歌词" else ""
                     notifyChange()
                 }
             }
         }
+    }
+
+    private fun setLyricBase(lines: List<LyricLine>) {
+        lyricBaseLines = lines
+        lyricScale = 1.0
+        lyricAlignSongId = ""
+        lyricAlignCheckedDuration = 0.0
+        lyricLines = lines
+        maybeAlignLyrics()
+    }
+
+    // 歌词源与实际音频版本不一致时的时长比对齐（同 iOS）：平台标注时长
+    // 与实际音频差 >=4 秒且比例 0.85-1.18（不同剪辑/速度版本；音源音频
+    // 来自第三方音源脚本、歌词来自平台，两边版本常对不上），整轴含逐字
+    // 按比例缩放；差得小不动（片尾淡出/取整，缩放反而弄漂）。只有前奏
+    // 差、总时长接近的版本靠下面的能量包络自动校准测平移量。
+    private fun maybeAlignLyrics() {
+        val cur = song ?: return
+        if (lyricBaseLines.isEmpty() || loadedSongId != cur.id) return
+        val actual = duration
+        if (actual <= 30) return
+        if (lyricAlignSongId == cur.id &&
+            abs(actual - lyricAlignCheckedDuration) < 0.5) return
+        lyricAlignSongId = cur.id
+        lyricAlignCheckedDuration = actual
+        val meta = cur.durationSec
+        var scale = 1.0
+        if (meta > 30 && abs(actual - meta) >= 4) {
+            val ratio = actual / meta
+            val lastTime = lyricBaseLines.lastOrNull()?.time ?: 0.0
+            if (ratio in 0.85..1.18 && lastTime > meta * 0.6 &&
+                lastTime <= meta + 15) scale = ratio
+        }
+        if (abs(scale - lyricScale) < 0.0005) return
+        lyricScale = scale
+        lyricLines = lyricBaseLines.map { line ->
+            LyricLine(line.time * scale, line.text,
+                if (line.end > 0) line.end * scale else 0.0,
+                line.words.map { w ->
+                    LyricWord(w.start * scale,
+                        if (w.end > 0) w.end * scale else 0.0, w.text)
+                })
+        }
+    }
+
+    // ---- 歌词自动校准 ----
+    // 原理：Visualizer 电平是输出混音的能量（已含解码到混音的延迟），
+    // 句首（尤其句前有停顿的句子）人声进来能量上升。把包络按播放位置
+    // 记录后，对候选提前量 δ∈[-3,+3] 步长 0.1 打分：句在真实时间
+    // line.time-δ 应出现上升，分数 = 句后 0.6 秒均值 - 句前 1 秒均值。
+    // 宁可不校准、不可校错：门槛见 maybeScoreCalibration，全部满足才
+    // 采用并持久化，否则保持 0 继续采样。无录音权限时 Visualizer 挂不
+    // 上、包络为空，自动校准不可用（设置里如实显示需授权）。
+
+    fun hasRecordAudio(): Boolean =
+        ::appCtx.isInitialized &&
+            appCtx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+
+    private fun loadCalibSaved() {
+        try {
+            val raw = Prefs.getString("lyricAutoAdvance")
+            if (raw.isEmpty()) return
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optDouble(k, Double.NaN)
+                if (!v.isNaN() && abs(v) <= 3.0) calibSaved[k] = v
+            }
+        } catch (e: Exception) { }
+    }
+
+    private fun saveCalibSaved() {
+        // 上限 500 首，超了丢任意旧条目（JSONObject 无序，不做 LRU）
+        while (calibSaved.size > 500) {
+            val k = calibSaved.keys.firstOrNull() ?: break
+            calibSaved.remove(k)
+        }
+        val obj = JSONObject()
+        for ((k, v) in calibSaved) obj.put(k, v)
+        Prefs.putString("lyricAutoAdvance", obj.toString())
+    }
+
+    // 设置里只读显示用
+    val calibStateText: String
+        get() {
+            if (!autoCalibEnabled) return "已关闭"
+            val cur = song ?: return "未播放"
+            if (!hasRecordAudio()) return "需录音权限"
+            if (calibDone) return formatAdvance(calibAdvanceTarget)
+            return if (envSpan() > 5) "校准中…" else "等待播放采样"
+        }
+
+    private fun formatAdvance(v: Double): String = when {
+        v > 0.05 -> "+%.1f 秒（歌词提前）".format(v)
+        v < -0.05 -> "%.1f 秒（歌词延后）".format(v)
+        else -> "0.0 秒（无需校准）"
+    }
+
+    fun recalibrateCurrentSong() {
+        val cur = song ?: return
+        calibSaved.remove(cur.id)
+        saveCalibSaved()
+        calibAdvanceTarget = 0.0
+        calibDone = false
+        calibNextScoreSpan = 0.0
+        maybeScoreCalibration()
+        notifyChange()
+    }
+
+    private fun envSpan(): Double =
+        if (envPos.size < 2) 0.0
+        else (envPos.maxOrNull() ?: 0.0) - (envPos.minOrNull() ?: 0.0)
+
+    // tick(主线程,50ms)采样：Visualizer 回调只写 volatile 原始电平，
+    // 这里按位置打戳，不在回调线程碰播放状态、不阻塞回调
+    private fun sampleEnvelope() {
+        if (!autoCalibEnabled || calibDone || !playing) return
+        if (loadedSongId != song?.id || fadeRunnable != null) return
+        if (seekHoldTarget >= 0) return // seek 未落点，声音不在显示位置
+        if (SystemClock.elapsedRealtime() - rawAudioLevelAt > 300) return
+        val pos = positionPrecise
+        if (pos < 0) return
+        val last = envPos.lastOrNull()
+        if (last != null && abs(pos - last) < 0.03) return // 停滞/重复点
+        envPos.add(pos)
+        envVal.add(rawAudioLevel)
+        if (envPos.size > 24000) { // 约 20 分钟，环形丢最旧
+            envPos.subList(0, 4000).clear()
+            envVal.subList(0, 4000).clear()
+        }
+    }
+
+    private fun maybeScoreCalibration() {
+        if (!autoCalibEnabled || calibDone || calibScoring) return
+        val cur = song ?: return
+        if (loadedSongId != cur.id || lyricLines.isEmpty()) return
+        if (!hasRecordAudio()) return
+        val span = envSpan()
+        if (span < maxOf(40.0, calibNextScoreSpan)) return
+        calibScoring = true
+        val posSnap = ArrayList(envPos)
+        val valSnap = ArrayList(envVal)
+        val linesSnap = lyricLines
+        val songId = cur.id
+        io.execute {
+            val result = scoreCalibration(posSnap, valSnap, linesSnap)
+            main.post {
+                calibScoring = false
+                if (song?.id != songId || !autoCalibEnabled) return@post
+                if (result != null) {
+                    calibSaved[songId] = result
+                    saveCalibSaved()
+                    calibDone = true
+                    calibAdvanceTarget = result // tick 里平滑滑过去
+                    notifyChange()
+                } else {
+                    // 置信不足：保持 0，包络再多 15 秒跨度后重试
+                    calibNextScoreSpan = span + 15.0
+                }
+            }
+        }
+    }
+
+    // 返回可信的提前量（秒，0.1 网格），不可信返回 null。
+    // 保守门槛（全部满足）：包络跨度>=40s；可用句>=8（句前停顿>=1.5s、
+    // 句后间隔>=1s、±3s 候选范围内包络覆盖>=70%）；包络有动态范围
+    // （p90-p10>=0.15，排除恒定电平/假数据）；最优句首上升>=0.09；
+    // 与非相邻次优差距>=0.03；|最优|>=0.35 时还要明显优于 0 偏移
+    // （>=0.04）；奇偶句分半各自最优与整体最优差<=0.35（防单段巧合）。
+    // 打分带 |δ| 小惩罚，平局偏向 0。
+    private fun scoreCalibration(pos: List<Double>, vals: List<Float>,
+                                 lines: List<LyricLine>): Double? {
+        if (pos.size < 400) return null
+        // 0.1 秒分箱取平均（seek 重播的重复点在这里合并）
+        val sums = HashMap<Int, Double>()
+        val counts = HashMap<Int, Int>()
+        for (i in pos.indices) {
+            val bin = kotlin.math.floor(pos[i] * 10).toInt()
+            sums[bin] = (sums[bin] ?: 0.0) + vals[i]
+            counts[bin] = (counts[bin] ?: 0) + 1
+        }
+        val env = HashMap<Int, Double>()
+        for ((bin, sum) in sums) env[bin] = sum / (counts[bin] ?: 1)
+        fun meanAt(from: Double, to: Double): Double? {
+            var sum = 0.0; var n = 0
+            var b = kotlin.math.floor(from * 10).toInt()
+            val end = kotlin.math.floor(to * 10).toInt()
+            while (b <= end) {
+                env[b]?.let { sum += it; n++ }
+                b++
+            }
+            return if (n >= 3) sum / n else null
+        }
+        fun coverage(from: Double, to: Double): Double {
+            var n = 0; var total = 0
+            var b = kotlin.math.floor(from * 10).toInt()
+            val end = kotlin.math.floor(to * 10).toInt()
+            while (b <= end) { total++; if (env.containsKey(b)) n++; b++ }
+            return if (total == 0) 0.0 else n.toDouble() / total
+        }
+        val sortedVals = vals.sorted()
+        val p10 = sortedVals[(sortedVals.size * 0.10).toInt()]
+        val p90 = sortedVals[minOf(sortedVals.size - 1,
+            (sortedVals.size * 0.90).toInt())]
+        if (p90 - p10 < 0.15f) return null
+        val usable = mutableListOf<Double>()
+        for (i in lines.indices) {
+            val t = lines[i].time
+            if (t < 4.0) continue
+            val prevGap = if (i == 0) 99.0 else t - lines[i - 1].time
+            val nextGap = if (i + 1 < lines.size) lines[i + 1].time - t else 99.0
+            if (prevGap < 1.5 || nextGap < 1.0) continue
+            // 全部候选 δ 的打分窗都要有包络：[t-4, t+3.6]
+            if (coverage(t - 4.0, t + 3.6) < 0.70) continue
+            usable.add(t)
+        }
+        if (usable.size < 8) return null
+        fun scoreFor(delta: Double, subset: List<Double>): Double? {
+            var sum = 0.0; var n = 0
+            for (t in subset) {
+                val onset = t - delta
+                val pre = meanAt(onset - 1.0, onset - 0.2) ?: continue
+                val post = meanAt(onset, onset + 0.5) ?: continue
+                sum += post - pre; n++
+            }
+            if (n < maxOf(4, subset.size * 3 / 4)) return null
+            return sum / n - 0.008 * abs(delta)
+        }
+        val deltas = (-30..30).map { it / 10.0 }
+        val scores = deltas.map { it to scoreFor(it, usable) }
+        val valid = scores.filter { it.second != null }
+        if (valid.size < deltas.size * 3 / 4) return null
+        val best = valid.maxByOrNull { it.second!! } ?: return null
+        val bestDelta = best.first
+        val bestScore = best.second!!
+        val rawBest = bestScore + 0.008 * abs(bestDelta)
+        if (rawBest < 0.09) return null
+        val second = valid.filter { abs(it.first - bestDelta) > 0.3 }
+            .maxByOrNull { it.second!! }?.second ?: return null
+        if (bestScore - second < 0.03) return null
+        if (abs(bestDelta) >= 0.35) {
+            val zero = scoreFor(0.0, usable) ?: return null
+            if (bestScore - zero < 0.04) return null
+        }
+        // 分半一致性：奇偶句各自最优都要落在整体最优附近
+        val halves = listOf(usable.filterIndexed { i, _ -> i % 2 == 0 },
+            usable.filterIndexed { i, _ -> i % 2 == 1 })
+        for (half in halves) {
+            if (half.size < 4) return null
+            val halfBest = deltas.mapNotNull { d ->
+                scoreFor(d, half)?.let { d to it }
+            }.maxByOrNull { it.second }?.first ?: return null
+            if (abs(halfBest - bestDelta) > 0.35) return null
+        }
+        return bestDelta
     }
 
     private fun loadCover(cur: Song) {

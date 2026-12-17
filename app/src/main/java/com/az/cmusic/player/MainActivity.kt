@@ -2559,6 +2559,66 @@ class MainActivity : Activity() {
             cardRow(playCard, captionRow(
                 "播放页当前句已唱到的部分按所选颜色染色，没唱到的保持白色；有逐字歌词的歌按字走，没有的按句内时间比例走。选择会保存。"))
 
+            // 歌词自动校准：开关 + 当前歌偏移只读显示 + 重新校准。
+            // 没有手动滑杆，偏移由播放能量包络自动测（见 Player 说明）
+            val calibValue = TextView(this).apply {
+                textSize = 17f; setTextColor(Color.parseColor("#8E8E93"))
+            }
+            fun refreshCalibValue() { calibValue.text = Player.calibStateText }
+            cardRow(playCard, switchRow("歌词自动校准", Player.autoCalibEnabled) {
+                Player.autoCalibEnabled = it
+                refreshCalibValue()
+            })
+            val calibRow = formRow()
+            calibRow.addView(TextView(this).apply {
+                text = "当前歌曲校准"; textSize = 17f; setTextColor(Color.WHITE)
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            })
+            calibRow.addView(calibValue)
+            cardRow(playCard, calibRow)
+            refreshCalibValue()
+            // 校准在播放中完成，设置页开着时每秒刷新只读显示，离页自停
+            val calibTicker = object : Runnable {
+                override fun run() {
+                    if (!calibValue.isAttachedToWindow) return
+                    refreshCalibValue()
+                    calibValue.postDelayed(this, 1000)
+                }
+            }
+            calibValue.postDelayed(calibTicker, 1000)
+            cardRow(playCard, TextView(this).apply {
+                text = "重新校准当前歌曲"
+                textSize = 17f
+                setTextColor(Color.parseColor("#0A84FF"))
+                setPadding(dp(this@MainActivity, 16f), dp(this@MainActivity, 12f),
+                    dp(this@MainActivity, 16f), dp(this@MainActivity, 12f))
+                setOnClickListener {
+                    haptic(it)
+                    Player.recalibrateCurrentSong()
+                    refreshCalibValue()
+                    Toast.makeText(this@MainActivity,
+                        "已清除这首的校准，播放中重新测算",
+                        Toast.LENGTH_SHORT).show()
+                }
+            })
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+                PackageManager.PERMISSION_GRANTED) {
+                cardRow(playCard, TextView(this).apply {
+                    text = "授权录音权限（自动校准需要）"
+                    textSize = 17f
+                    setTextColor(Color.parseColor("#0A84FF"))
+                    setPadding(dp(this@MainActivity, 16f), dp(this@MainActivity, 12f),
+                        dp(this@MainActivity, 16f), dp(this@MainActivity, 12f))
+                    setOnClickListener {
+                        haptic(it)
+                        requestPermissions(
+                            arrayOf(Manifest.permission.RECORD_AUDIO), 2)
+                    }
+                })
+            }
+            cardRow(playCard, captionRow(
+                "歌词和实际音频版本对不上时（前奏长短不同等），播放中自动测出平移量并记住这首歌，下次直接对齐；测不准就不校准、保持原样，不会乱调。需要录音权限读取播放电平（和波浪进度同一个权限，只在本机测算、不录音）；没授权时自动校准不可用，歌词按原时间轴显示。"))
+
             val sleepOptions = listOf(0, 5, 10, 15, 20, 30, 45, 60, 90, 120)
             val sleepLabels = sleepOptions.map { if (it == 0) "关闭" else "$it 分钟" }
             val sleepNote = bodyText("", 12f, Color.parseColor("#8E8E93"))
