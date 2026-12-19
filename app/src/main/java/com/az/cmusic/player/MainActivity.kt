@@ -23,11 +23,15 @@ import android.provider.Settings
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.*
 import java.io.File
 import java.util.concurrent.Executors
@@ -64,6 +68,12 @@ class MainActivity : Activity() {
     private var shuffleIcon: IconView? = null
     private var avatarBtn: FrameLayout? = null
     private var lyricZoom = false
+    private var homeColumn: LinearLayout? = null
+    // 微交互状态守卫：只在状态真的变了时播形变/弹跳，刷新不重播
+    private var lastPlayingAnim: Boolean? = null
+    private var lastMsgAnim = ""
+    private var lastRepeatAnim = -1
+    private var lastShuffleAnim: Boolean? = null
     private var vinylRotation = 0f
     private var lastTickMs = 0L
     private var bgBitmap: Bitmap? = null
@@ -156,8 +166,13 @@ class MainActivity : Activity() {
         v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
     }
 
-    // 同 iOS SpringButton：按下缩到 0.88 + 触感，松开弹回
+    // 已挂按压动画的 view（防重复挂、也不覆盖 pressScale 的触感版）
+    private val pressAnimViews: MutableSet<View> =
+        java.util.Collections.newSetFromMap(java.util.WeakHashMap<View, Boolean>())
+
+    // 同 iOS SpringButton：按下缩到 0.88 + 触感，松开带过冲弹回
     private fun pressScale(v: View) {
+        pressAnimViews.add(v)
         v.setOnTouchListener { view, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -165,10 +180,59 @@ class MainActivity : Activity() {
                     view.animate().scaleX(0.88f).scaleY(0.88f).setDuration(90).start()
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(180).start()
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(260)
+                        .setInterpolator(OvershootInterpolator(2.6f)).start()
             }
             false
         }
+    }
+
+    // 通用按压微交互：给一棵 view 树里所有可点控件挂按下缩小/松开过冲弹回。
+    // 开关/滑杆/输入框有自己的动画，跳过；触感仍走各控件原有 haptic，不重复。
+    private fun attachPressAnim(rootView: View) {
+        if (rootView is ViewGroup) {
+            for (i in 0 until rootView.childCount) attachPressAnim(rootView.getChildAt(i))
+        }
+        if (!rootView.isClickable || pressAnimViews.contains(rootView)) return
+        if (rootView is Switch || rootView is SeekBar || rootView is EditText ||
+            rootView is ScrollView || rootView is WaveProgressView) return
+        pressAnimViews.add(rootView)
+        rootView.setOnTouchListener { view, event ->
+            val wide = view.width > dp(this, 120f)
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    val s = if (wide) 0.985f else 0.93f
+                    view.animate().scaleX(s).scaleY(s).setDuration(90).start()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(260)
+                        .setInterpolator(OvershootInterpolator(2.6f)).start()
+            }
+            false
+        }
+    }
+
+    // 点赞/播放扩散：粒子 + 扩散环盖在 root 最上层，播完自移除
+    private fun burstAt(target: View, color: Int, ringOnly: Boolean = false) {
+        if (!target.isAttachedToWindow) return
+        val tLoc = IntArray(2); target.getLocationOnScreen(tLoc)
+        val rLoc = IntArray(2); root.getLocationOnScreen(rLoc)
+        val burst = BurstView(this).apply {
+            cx = (tLoc[0] - rLoc[0] + target.width / 2).toFloat()
+            cy = (tLoc[1] - rLoc[1] + target.height / 2).toFloat()
+            burstColor = color
+            this.ringOnly = ringOnly
+            isClickable = false
+            elevation = dp(this@MainActivity, 24f).toFloat()
+        }
+        root.addView(burst, FrameLayout.LayoutParams(-1, -1))
+        burst.play()
+    }
+
+    // 列表错峰入场 + 给新行挂按压动画（动态渲染的列表统一走这里）
+    private fun animateList(box: ViewGroup) {
+        staggerChildren(box)
+        attachPressAnim(box)
     }
 
     private fun circleBg(alpha: Int = 0x29): GradientDrawable =
@@ -186,7 +250,19 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(
                 dp(this@MainActivity, boxDp.toFloat()), dp(this@MainActivity, boxDp.toFloat()))
             pressScale(this)
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                // 各入口的标志性微交互（Search 展开弹跳 / 齿轮转动 / 唱片旋转 /
+                // 上下首方向轻推 / 待放弹跳），爱心在调用处做粒子扩散
+                when (icon) {
+                    "search" -> popScale(1.22f)
+                    "gear" -> spinOnce(90f, 420L)
+                    "disc" -> spinOnce(180f, 520L)
+                    "prev" -> nudgeX(-5f)
+                    "next" -> nudgeX(5f)
+                    "queue", "person" -> popScale(1.16f)
+                }
+                onClick()
+            }
         }
     }
 
@@ -214,6 +290,7 @@ class MainActivity : Activity() {
                 insets
             }
         }
+        homeColumn = column
         homeContainer.addView(column, FrameLayout.LayoutParams(-1, -1))
         column.requestApplyInsets()
 
@@ -306,8 +383,10 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(-1, dp(this@MainActivity, 38f))
             contentDescription = "播放进度"
             onScrub = { p -> scrubProgress = p; tickHome() }
+            onScrubTick = { haptic(this) }
             onSeek = { p ->
                 haptic(this)
+                popScale(1.03f, 260L)
                 Player.seek(p * Player.duration)
             }
         }
@@ -359,7 +438,10 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 104f), -1)
             addView(repeatIcon); addView(repeatBtn)
             pressScale(this)
-            setOnClickListener { Player.cycleRepeat() }
+            setOnClickListener {
+                repeatIcon?.flipY()
+                Player.cycleRepeat()
+            }
         }
         shuffleIcon = IconView(this, "shuffle", 0x8CFFFFFF.toInt()).apply {
             layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 16f), dp(this@MainActivity, 16f))
@@ -376,7 +458,10 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 72f), -1)
             addView(shuffleIcon); addView(shuffleBtn)
             pressScale(this)
-            setOnClickListener { Player.toggleShuffle() }
+            setOnClickListener {
+                shuffleIcon?.flipY()
+                Player.toggleShuffle()
+            }
         }
         modeRow.addView(repeatBox)
         modeRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
@@ -392,7 +477,14 @@ class MainActivity : Activity() {
             }
         }
         heartBtn = iconButton("heart", 36, circle = false) {
-            Player.song?.let { Player.toggleFav(it) }
+            Player.song?.let { song ->
+                Player.toggleFav(song)
+                val fav = Player.favorites.contains(song.id)
+                heartBtn?.animateHeart(fav)
+                if (fav) heartBtn?.let {
+                    burstAt(it, Color.parseColor("#FF2D55"))
+                }
+            }
         }
         val prevBtn = iconButton("prev", 44, circle = false) { Player.prev() }
         playBtn = IconView(this, "playCircle").apply {
@@ -401,7 +493,11 @@ class MainActivity : Activity() {
             }
             contentDescription = "播放/暂停"
             pressScale(this)
-            setOnClickListener { Player.toggle() }
+            setOnClickListener {
+                // 形变在 refreshHome 按状态变化播；这里加一圈扩散环
+                burstAt(it, Color.WHITE, ringOnly = true)
+                Player.toggle()
+            }
         }
         val nextBtn = iconButton("next", 44, circle = false) { Player.next() }
         val queueBtn = iconButton("queue", 36, circle = false) { showQueue() }
@@ -440,6 +536,14 @@ class MainActivity : Activity() {
             topMargin = statusBarHeight() + dp(this@MainActivity, 6f)
             rightMargin = dp(this@MainActivity, 16f)
         })
+        // 入场：黑胶轻缩放落位、右侧入口错峰淡入
+        vinyl?.apply {
+            scaleX = 0.94f; scaleY = 0.94f; alpha = 0f
+            animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(480)
+                .setInterpolator(DecelerateInterpolator(1.8f)).start()
+        }
+        staggerChildren(sideBar, 70L, 280L)
+        attachPressAnim(column)
 
         // 大歌词模式下滑恢复
         var downY = 0f
@@ -459,6 +563,11 @@ class MainActivity : Activity() {
     }
 
     private fun applyLyricZoom() {
+        // 大歌词模式切换：黑胶/歌词区尺寸平滑过渡，不硬跳
+        homeColumn?.let {
+            TransitionManager.beginDelayedTransition(it,
+                AutoTransition().setDuration(380L))
+        }
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
         val vinylSize = minOf((screenW * 0.68f).toInt(), dp(this, 272f))
@@ -534,14 +643,23 @@ class MainActivity : Activity() {
         vinyl?.colors = if (Player.coverColors.isNotEmpty()) Player.coverColors
                         else cur?.colors ?: listOf("312E81", "7C3AED", "0EA5E9")
         vinyl?.invalidate()
-        playBtn?.icon = if (Player.playing) "pauseCircle" else "playCircle"
-        playBtn?.invalidate()
+        // Play/Pause 形变：状态变了才播，首次刷新直接落位
+        if (lastPlayingAnim != Player.playing) {
+            val first = lastPlayingAnim == null
+            lastPlayingAnim = Player.playing
+            playBtn?.setPlayPause(Player.playing, animate = !first)
+        }
         val fav = cur != null && Player.favorites.contains(cur.id)
         heartBtn?.icon = if (fav) "heartFill" else "heart"
         heartBtn?.tint = Color.WHITE
         heartBtn?.invalidate()
         repeatBtn?.text = when (Player.repeatMode) {
             1 -> "单曲循环"; 2 -> "列表循环"; else -> "顺序"
+        }
+        if (lastRepeatAnim != Player.repeatMode) {
+            val first = lastRepeatAnim < 0
+            lastRepeatAnim = Player.repeatMode
+            if (!first) repeatBtn?.popScale(1.14f, 300L)
         }
         val green = Color.parseColor("#34C759")
         val dim = 0x8CFFFFFF.toInt()
@@ -550,12 +668,27 @@ class MainActivity : Activity() {
         repeatIcon?.invalidate()
         repeatBtn?.setTextColor(if (Player.repeatMode == 0) dim else green)
         shuffleBtn?.text = "随机"
+        if (lastShuffleAnim != Player.shuffle) {
+            val first = lastShuffleAnim == null
+            lastShuffleAnim = Player.shuffle
+            if (!first) shuffleBtn?.popScale(1.14f, 300L)
+        }
         shuffleIcon?.tint = if (Player.shuffle) green else dim
         shuffleIcon?.invalidate()
         shuffleBtn?.setTextColor(if (Player.shuffle) green else dim)
         val m = Player.msg
         msgText?.text = m
         msgText?.visibility = if (m.isEmpty()) View.GONE else View.VISIBLE
+        // 状态提示胶囊（Notify）：新消息出现时弹跳入场
+        if (m.isNotEmpty() && m != lastMsgAnim) {
+            msgText?.apply {
+                alpha = 0f
+                translationY = dp(this@MainActivity, 8f).toFloat()
+                animate().alpha(1f).translationY(0f).setDuration(280)
+                    .setInterpolator(OvershootInterpolator(1.8f)).start()
+            }
+        }
+        lastMsgAnim = m
         wave?.seedKey = cur?.id ?: ""
         refreshBackground()
         refreshAvatar()
@@ -742,7 +875,7 @@ class MainActivity : Activity() {
                 setTextColor(Color.parseColor("#0A84FF"))
                 setPadding(dp(this@MainActivity, 4f), dp(this@MainActivity, 8f),
                     dp(this@MainActivity, 16f), dp(this@MainActivity, 8f))
-                setOnClickListener { haptic(it); root.removeView(page) }
+                setOnClickListener { haptic(it); closePage(page) }
             })
             sheet.addView(navRow)
             sheet.addView(TextView(this).apply {
@@ -772,7 +905,25 @@ class MainActivity : Activity() {
         })
         root.addView(page, FrameLayout.LayoutParams(-1, -1))
         build(content)
+        attachPressAnim(sheet)
+        // sheet 滑入 + 遮罩淡入（同 iOS sheet 呈现）
+        page.alpha = 0f
+        page.animate().alpha(1f).setDuration(220).start()
+        sheet.translationY = dp(this, 56f).toFloat()
+        sheet.animate().translationY(0f).setDuration(380)
+            .setInterpolator(DecelerateInterpolator(1.9f)).start()
         return page
+    }
+
+    // sheet 滑出后移除；tag 防连点重复关闭
+    private fun closePage(page: View) {
+        if (page.tag == "closing") return
+        page.tag = "closing"
+        val sheet = (page as? ViewGroup)?.getChildAt(0)
+        page.animate().alpha(0f).setDuration(200).start()
+        sheet?.animate()?.translationY(dp(this, 64f).toFloat())
+            ?.setDuration(240)?.setInterpolator(DecelerateInterpolator(1.6f))?.start()
+        page.postDelayed({ root.removeView(page) }, 230L)
     }
 
     // iOS Form 分组头：13 号灰字
@@ -829,32 +980,64 @@ class MainActivity : Activity() {
             dp(this@MainActivity, 4f), 0)
     }
 
-    // iOS 分段控件：灰轨道圆角 9、选中段 #636366、13 号字
+    // iOS 分段控件：灰轨道圆角 9、选中药丸 #636366 滑动过去（Segmented 微交互）、13 号字
     private fun segmented(labels: List<String>, selected: Int,
-                          onPick: (Int) -> Unit): LinearLayout {
-        val track = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+                          onPick: (Int) -> Unit): FrameLayout {
+        val track = FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 cornerRadius = dp(this@MainActivity, 9f).toFloat()
                 setColor(0x3D767680)
             }
+        }
+        val pill = View(this).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(this@MainActivity, 7f).toFloat()
+                setColor(Color.parseColor("#636366"))
+            }
+        }
+        track.addView(pill, FrameLayout.LayoutParams(0, 0).apply {
+            leftMargin = dp(this@MainActivity, 2f)
+            topMargin = dp(this@MainActivity, 2f)
+        })
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             setPadding(dp(this@MainActivity, 2f), dp(this@MainActivity, 2f),
                 dp(this@MainActivity, 2f), dp(this@MainActivity, 2f))
         }
+        track.addView(row, FrameLayout.LayoutParams(-1, -2))
         var current = selected
+        var pillPlaced = false
+        fun placePill(animate: Boolean) {
+            val w = track.width
+            if (w <= 0 || labels.isEmpty()) return
+            val segW = (w - dp(this, 4f)) / labels.size
+            val lp = pill.layoutParams as FrameLayout.LayoutParams
+            if (lp.width != segW || lp.height != track.height - dp(this, 4f)) {
+                lp.width = segW
+                lp.height = track.height - dp(this, 4f)
+                pill.layoutParams = lp
+            }
+            val targetX = (current * segW).toFloat()
+            if (animate && pillPlaced) {
+                pill.animate().translationX(targetX).setDuration(340)
+                    .setInterpolator(OvershootInterpolator(1.15f)).start()
+            } else {
+                pill.animate().cancel()
+                pill.translationX = targetX
+                pillPlaced = true
+            }
+        }
+        track.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePill(false) }
         fun style() {
-            for (j in 0 until track.childCount) {
-                val child = track.getChildAt(j) as TextView
+            for (j in 0 until row.childCount) {
+                val child = row.getChildAt(j) as TextView
                 val on = child.tag == current
-                child.background = if (on) GradientDrawable().apply {
-                    cornerRadius = dp(this@MainActivity, 7f).toFloat()
-                    setColor(Color.parseColor("#636366"))
-                } else null
                 child.typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                child.setTextColor(if (on) Color.WHITE else 0xCCFFFFFF.toInt())
             }
         }
         labels.forEachIndexed { i, name ->
-            track.addView(TextView(this).apply {
+            row.addView(TextView(this).apply {
                 text = name
                 tag = i
                 textSize = 13f
@@ -862,7 +1045,16 @@ class MainActivity : Activity() {
                 setTextColor(Color.WHITE)
                 setPadding(0, dp(this@MainActivity, 6f), 0, dp(this@MainActivity, 6f))
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-                setOnClickListener { haptic(it); current = i; style(); onPick(i) }
+                setOnClickListener {
+                    haptic(it)
+                    if (current != i) {
+                        current = i
+                        style()
+                        placePill(animate = true)
+                        it.popScale(1.07f, 300L)
+                    }
+                    onPick(i)
+                }
             })
         }
         style()
@@ -929,7 +1121,12 @@ class MainActivity : Activity() {
             setPadding(dp(this@MainActivity, 4f), dp(this@MainActivity, 4f),
                 dp(this@MainActivity, 4f), dp(this@MainActivity, 4f))
             pressScale(this)
-            setOnClickListener { if (isCurrent) Player.toggle() else onPlay() }
+            setOnClickListener {
+                // Play/Pause 形变 + 扩散环（只有当前歌是真切换，新歌先弹跳）
+                if (isCurrent) setPlayPause(!Player.playing) else popScale(1.14f, 300L)
+                burstAt(this, Color.WHITE, ringOnly = true)
+                if (isCurrent) Player.toggle() else onPlay()
+            }
         }
         row.addView(play)
         val texts = LinearLayout(this).apply {
@@ -963,8 +1160,9 @@ class MainActivity : Activity() {
             pressScale(this)
             setOnClickListener {
                 Player.toggleFav(song)
-                icon = if (Player.favorites.contains(song.id)) "heartFill" else "heart"
-                invalidate()
+                val fav = Player.favorites.contains(song.id)
+                animateHeart(fav)
+                if (fav) burstAt(this, Color.parseColor("#FF2D55"))
             }
         }
         row.addView(heart)
@@ -1011,6 +1209,7 @@ class MainActivity : Activity() {
                         Prefs.putString(modeKey, mode)
                         Prefs.putBool(ascKey, asc)
                         text = label()
+                        popScale(1.12f, 300L)
                         onPick()
                     }.show()
             }
@@ -1047,7 +1246,12 @@ class MainActivity : Activity() {
                         typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE)
                     })
                     pressScale(this)
-                    setOnClickListener { onClick() }
+                    setOnClickListener {
+                        (getChildAt(0) as? IconView)?.popScale(1.3f, 380L)
+                        if (glyph == "heartFill") burstAt(this,
+                            Color.parseColor("#FF2D55"))
+                        onClick()
+                    }
                 }
             }
             cards.addView(card("我的歌单", "noteList", true) { showPlaylists() })
@@ -1117,6 +1321,9 @@ class MainActivity : Activity() {
                                     elevation = dp(this@MainActivity, 4f).toFloat()
                                     pressScale(this)
                                     setOnClickListener {
+                                        if (isCur) setPlayPause(!Player.playing)
+                                        else popScale(1.14f, 300L)
+                                        burstAt(this, Color.WHITE, ringOnly = true)
                                         if (isCur) Player.toggle()
                                         else Player.playSong(song, Player.queue)
                                     }
@@ -1188,6 +1395,7 @@ class MainActivity : Activity() {
             val seg = segmented(listOf("专辑墙", "歌手", "曲目"), 0) { i ->
                 tab = i
                 renderTab()
+                animateList(listBox)
             }
             seg.layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
                 topMargin = dp(this@MainActivity, 16f)
@@ -1195,6 +1403,7 @@ class MainActivity : Activity() {
             content.addView(seg)
             content.addView(listBox)
             renderTab()
+            animateList(listBox)
         }
     }
 
@@ -1219,7 +1428,12 @@ class MainActivity : Activity() {
                     Color.parseColor("#30D158") else Color.parseColor("#8E8E93")
                 modeBtn.invalidate()
             }
-            modeBtn.setOnClickListener { haptic(it); Player.toggleQueueMode(); refreshMode() }
+            modeBtn.setOnClickListener {
+                haptic(it)
+                modeBtn.flipY()
+                Player.toggleQueueMode()
+                refreshMode()
+            }
             refreshMode()
             toolbar.addView(modeBtn)
             toolbar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
@@ -1250,10 +1464,24 @@ class MainActivity : Activity() {
                         layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 36f), dp(this@MainActivity, 40f))
                         setOnClickListener {
                             haptic(it)
-                            if (i != Player.index) {
-                                Player.queue.removeAt(i)
-                                if (i < Player.index) Player.index--
-                                render()
+                            if (i != Player.index && row.tag != "removing") {
+                                row.tag = "removing"
+                                spinOnce(90f, 220L)
+                                row.animate().alpha(0f)
+                                    .translationX(dp(this@MainActivity, 48f).toFloat())
+                                    .setDuration(220)
+                                    .setInterpolator(DecelerateInterpolator(1.6f))
+                                    .start()
+                                main.postDelayed({
+                                    // 延迟期间队列可能已变，按歌曲 id 再定位
+                                    val idx = Player.queue.indexOfFirst { q -> q.id == s.id }
+                                    if (idx >= 0 && idx != Player.index) {
+                                        Player.queue.removeAt(idx)
+                                        if (idx < Player.index) Player.index--
+                                    }
+                                    render()
+                                    animateList(listBox)
+                                }, 230L)
                             }
                         }
                     }
@@ -1268,6 +1496,7 @@ class MainActivity : Activity() {
                 Player.queue = sortedSongs(Player.queue, mode, asc).toMutableList()
                 Player.index = Player.queue.indexOfFirst { it.id == curId }.coerceAtLeast(0)
                 render()
+                animateList(listBox)
             })
             val clear = TextView(this).apply {
                 text = "清空"
@@ -1279,13 +1508,16 @@ class MainActivity : Activity() {
                     val cur = Player.song
                     if (cur != null) { Player.queue = mutableListOf(cur); Player.index = 0 }
                     else Player.queue = mutableListOf()
+                    it.popScale(1.14f, 300L)
                     render()
+                    animateList(listBox)
                 }
             }
             toolbar.addView(clear)
             content.addView(toolbar)
             content.addView(listBox)
             render()
+            animateList(listBox)
         }
     }
 
@@ -1305,6 +1537,7 @@ class MainActivity : Activity() {
                     Player.playSong(s, Player.favSongs.toList(), null, "我的收藏")
                 })
             }
+            animateList(content)
         }
     }
 
@@ -1385,6 +1618,8 @@ class MainActivity : Activity() {
                                         dp(this@MainActivity, 38f), dp(this@MainActivity, 38f))
                                     pressScale(this)
                                     setOnClickListener {
+                                        popScale(1.14f, 300L)
+                                        burstAt(this, Color.WHITE, ringOnly = true)
                                         io.execute {
                                             try {
                                                 val tracks = PlatformAPI.tracks(pl)
@@ -1418,10 +1653,15 @@ class MainActivity : Activity() {
                                 box.addView(wrap)
                             }
                         }
+                        animateList(box)
                     }
                 }
             }
-            refresh.setOnClickListener { haptic(it); load() }
+            refresh.setOnClickListener {
+                haptic(it)
+                it.popScale(1.16f, 320L)
+                load()
+            }
             load()
         }
     }
@@ -1445,7 +1685,10 @@ class MainActivity : Activity() {
                     listBox.addView(songRow(s) { Player.playSong(s, display, pl) })
                 }
             }
-            toolbar.addView(sortMenuButton("playlistSortMode", "playlistSortAscending") { render() })
+            toolbar.addView(sortMenuButton("playlistSortMode", "playlistSortAscending") {
+                render()
+                animateList(listBox)
+            })
             content.addView(toolbar)
             content.addView(listBox)
             io.execute {
@@ -1456,6 +1699,7 @@ class MainActivity : Activity() {
                         status.text = if (result.isEmpty()) "没有歌曲"
                             else "${result.size} 首，点歌加入待放并用音源解析播放"
                         render()
+                        animateList(listBox)
                     }
                 } catch (e: Exception) {
                     main.post { status.text = "拉取失败：${e.message}" }
@@ -1503,7 +1747,11 @@ class MainActivity : Activity() {
 
             fun doSearch() {
                 val q = input.text.toString().trim()
-                if (q.isEmpty()) return
+                if (q.isEmpty()) {
+                    input.shakeX()
+                    return
+                }
+                searchBtn.popScale(1.16f, 320L)
                 searched = true
                 msg.text = "搜索中…"
                 box.removeAllViews()
@@ -1537,6 +1785,7 @@ class MainActivity : Activity() {
                             for (s in songs) box.addView(songRow(s) {
                                 Player.playSong(s, songs)
                             })
+                            animateList(box)
                         }
                     } catch (e: Exception) {
                         main.post { msg.text = "搜索失败，检查网络" }
@@ -1564,7 +1813,11 @@ class MainActivity : Activity() {
                 val refreshBtn = IconView(this, "refresh", Color.parseColor("#0A84FF")).apply {
                     val pad = dp(this@MainActivity, 8f); setPadding(pad, pad, pad, pad)
                     layoutParams = LinearLayout.LayoutParams(dp(this@MainActivity, 36f), dp(this@MainActivity, 36f))
-                    setOnClickListener { haptic(it); loadHot() }
+                    setOnClickListener {
+                        haptic(it)
+                        spinOnce(360f, 560L)
+                        loadHot()
+                    }
                 }
                 header.addView(refreshBtn)
                 box.addView(header)
@@ -1618,6 +1871,7 @@ class MainActivity : Activity() {
                                     }
                                     setOnClickListener {
                                         haptic(it)
+                                        it.popScale(1.12f, 300L)
                                         input.setText(word)
                                         platform = "网易云"
                                         doSearch()
@@ -1625,6 +1879,7 @@ class MainActivity : Activity() {
                                 }
                                 row?.addView(chip)
                             }
+                            animateList(hotBox)
                         }
                     } catch (e: Exception) {
                         main.post {
@@ -1644,6 +1899,28 @@ class MainActivity : Activity() {
             content.addView(inputRow)
             content.addView(msg)
             content.addView(box)
+            searchBtn.alpha = 0.55f
+            searchBtn.translationX = dp(this, 6f).toFloat()
+            input.setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    input.animate().scaleX(1.015f).scaleY(1.06f)
+                        .setDuration(260)
+                        .setInterpolator(OvershootInterpolator(1.6f)).start()
+                    searchBtn.animate().alpha(1f).translationX(0f)
+                        .setDuration(260)
+                        .setInterpolator(DecelerateInterpolator(1.8f)).start()
+                } else {
+                    input.animate().scaleX(1f).scaleY(1f).setDuration(220).start()
+                    searchBtn.animate().alpha(0.55f)
+                        .translationX(dp(this@MainActivity, 6f).toFloat())
+                        .setDuration(220).start()
+                }
+            }
+            // 入场展开：搜索行从右侧滑入
+            inputRow.alpha = 0f
+            inputRow.translationX = dp(this, 24f).toFloat()
+            inputRow.animate().alpha(1f).translationX(0f).setDuration(360)
+                .setInterpolator(DecelerateInterpolator(1.9f)).start()
             searchBtn.setOnClickListener { haptic(it); doSearch() }
             input.setOnEditorActionListener { v, _, _ -> haptic(v); doSearch(); true }
             input.addTextChangedListener(object : android.text.TextWatcher {
@@ -1792,7 +2069,7 @@ class MainActivity : Activity() {
                         if (qr.done) {
                             refreshAvatar()
                             // 更新平台登录状态显示
-                            renderPlatforms(platformRow, selected) { pf ->
+                            renderPlatforms(platformRow, selected, animateSelected = true) { pf ->
                                 selected = pf
                                 if (mode == 0) qr.start(pf)
                                 renderBody()
@@ -1823,7 +2100,12 @@ class MainActivity : Activity() {
                         setTextColor(Color.parseColor("#FF453A"))
                         gravity = Gravity.CENTER
                         setPadding(0, dp(this@MainActivity, 14f), 0, dp(this@MainActivity, 6f))
-                        setOnClickListener { haptic(it); qr.start(selected) }
+                        setOnClickListener {
+                            haptic(it)
+                            it.popScale(1.14f, 300L)
+                            qrFrame.flipY()
+                            qr.start(selected)
+                        }
                     })
                 } else {
                     val phoneInput = EditText(this).apply {
@@ -1903,6 +2185,8 @@ class MainActivity : Activity() {
                     setPadding(0, dp(this@MainActivity, 18f), 0, dp(this@MainActivity, 8f))
                     setOnClickListener { haptic(it); showWebLogin(selected) }
                 })
+                attachPressAnim(bodyBox)
+                bodyBox.fadeSlideIn(0L, 10f)
                 if (PlatformAPI.isLoggedIn(selected.name)) {
                     bodyBox.addView(TextView(this).apply {
                         text = "退出${selected.name}登录"
@@ -1913,7 +2197,7 @@ class MainActivity : Activity() {
                         setOnClickListener {
                             haptic(it)
                             logout(selected)
-                            renderPlatforms(platformRow, selected) { pf ->
+                            renderPlatforms(platformRow, selected, animateSelected = true) { pf ->
                                 selected = pf
                                 if (mode == 0) qr.start(pf)
                                 renderBody()
@@ -1937,10 +2221,10 @@ class MainActivity : Activity() {
                     qr.stop()
                     var v: View = it
                     while (v.parent is View && v.parent !== root) v = v.parent as View
-                    root.removeView(v)
+                    closePage(v)
                 }
             })
-            renderPlatforms(platformRow, selected) { pf ->
+            renderPlatforms(platformRow, selected, animateSelected = true) { pf ->
                 selected = pf
                 if (mode == 0) qr.start(pf)
                 renderBody()
@@ -1956,6 +2240,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderPlatforms(row: LinearLayout, selected: PlatformDef,
+                                animateSelected: Boolean = false,
                                 onPick: (PlatformDef) -> Unit) {
         row.removeAllViews()
         for (pf in PLATFORMS) {
@@ -2006,6 +2291,7 @@ class MainActivity : Activity() {
                 setTextColor(if (loggedIn) Color.parseColor("#30D158") else Color.GRAY)
             })
             row.addView(cell)
+            if (on && animateSelected) cell.popScale(1.07f, 360L)
         }
     }
 
@@ -2145,7 +2431,9 @@ class MainActivity : Activity() {
                     haptic(v)
                     Player.lyricProgressColor = hex
                     current.text = label
+                    current.popScale(1.14f, 300L)
                     styleDots()
+                    v.popScale(1.32f, 380L)
                 }
             }
             dots.add(dot)
@@ -2175,7 +2463,20 @@ class MainActivity : Activity() {
                 arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                 intArrayOf(Color.parseColor("#34C759"),
                     Color.parseColor("#39393D")))
-            setOnCheckedChangeListener { v, isChecked -> haptic(v); onChange(isChecked) }
+            setOnCheckedChangeListener { v, isChecked ->
+                haptic(v)
+                v.animate().cancel()
+                android.animation.ObjectAnimator.ofPropertyValuesHolder(v,
+                    android.animation.PropertyValuesHolder.ofFloat(
+                        View.SCALE_X, 1f, 1.16f, 1f),
+                    android.animation.PropertyValuesHolder.ofFloat(
+                        View.SCALE_Y, 1f, 0.9f, 1f)).apply {
+                    duration = 340L
+                    interpolator = OvershootInterpolator(2.4f)
+                    start()
+                }
+                onChange(isChecked)
+            }
         }
 
     private fun switchRow(title: String, checked: Boolean,
@@ -2210,6 +2511,7 @@ class MainActivity : Activity() {
                 .setItems(options.toTypedArray()) { _, which ->
                     haptic(v)
                     value.text = "${options[which]}  ⇅"
+                    value.popScale(1.18f, 340L)
                     onPick(which)
                 }.show()
         }
@@ -2245,8 +2547,18 @@ class MainActivity : Activity() {
                     valueTv.text = format(v)
                     onChange(v)
                 }
-                override fun onStartTrackingTouch(sb: SeekBar?) { sb?.let { haptic(it) } }
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
+                override fun onStartTrackingTouch(sb: SeekBar?) {
+                    sb?.let {
+                        haptic(it)
+                        it.animate().scaleY(1.35f).setDuration(180)
+                            .setInterpolator(OvershootInterpolator(1.8f)).start()
+                    }
+                    valueTv.popScale(1.22f, 300L)
+                }
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    sb?.animate()?.scaleY(1f)?.setDuration(240)
+                        ?.setInterpolator(OvershootInterpolator(2.2f))?.start()
+                }
             })
         }
         row.addView(seek)
@@ -2416,6 +2728,7 @@ class MainActivity : Activity() {
                             haptic(v)
                             text = "检测中…"
                             isEnabled = false
+                            val pulse = pulseAlpha()
                             io.execute {
                                 val start = System.currentTimeMillis()
                                 val result = try {
@@ -2443,8 +2756,11 @@ class MainActivity : Activity() {
                                     "失败 ${System.currentTimeMillis() - start} ms：${e.message}"
                                 }
                                 main.post {
+                                    pulse.cancel()
+                                    alpha = 1f
                                     latencyTv.text = result
                                     latencyTv.visibility = View.VISIBLE
+                                    latencyTv.fadeSlideIn(0L, 6f)
                                     text = "测延迟"
                                     isEnabled = true
                                 }
@@ -2463,6 +2779,7 @@ class MainActivity : Activity() {
                     row.setOnClickListener { haptic(it); showEditSource(entry) { renderSources() } }
                     sourceBox.addView(row)
                 }
+                attachPressAnim(sourceBox)
             }
             renderSources()
 
@@ -2475,6 +2792,7 @@ class MainActivity : Activity() {
                 }
                 importBtn.text = "导入中…"
                 importBtn.isEnabled = false
+                val importPulse = importBtn.pulseAlpha()
                 sourceMsg.text = "下载脚本中…"
                 io.execute {
                     try {
@@ -2503,6 +2821,8 @@ class MainActivity : Activity() {
                         main.post { sourceMsg.text = "导入失败：${e.message}。检查链接和网络再试。" }
                     } finally {
                         main.post {
+                            importPulse.cancel()
+                            importBtn.alpha = 1f
                             importBtn.text = "从链接导入"
                             importBtn.isEnabled = true
                         }
@@ -2809,6 +3129,7 @@ class MainActivity : Activity() {
                     haptic(it)
                     SongCache.clear()
                     refreshCacheStats()
+                    cacheStats.popScale(1.16f, 320L)
                 }
             })
             cardRow(cacheCard, captionRow(
@@ -2833,7 +3154,7 @@ class MainActivity : Activity() {
             cardRow(aboutCard, aboutRow("开发者", "Scc-ccc"), separator = false)
             val versionName = try {
                 packageManager.getPackageInfo(packageName, 0).versionName
-            } catch (e: Exception) { "0.3.3" }
+            } catch (e: Exception) { "0.3.8" }
             cardRow(aboutCard, aboutRow("版本", "v$versionName"))
         }
     }
