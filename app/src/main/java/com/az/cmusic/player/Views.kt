@@ -160,8 +160,10 @@ class WaveProgressView(ctx: Context) : View(ctx) {
     var playing = false
     var onSeek: ((Double) -> Unit)? = null
     var onScrub: ((Double?) -> Unit)? = null
+    var onScrubTick: (() -> Unit)? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var scrubbing = false
+    private var lastScrubBar = -1
     private var amp = 0f
     private var phase = 0.0
     private var lastFrameMs = 0L
@@ -219,6 +221,12 @@ class WaveProgressView(ctx: Context) : View(ctx) {
                 scrubbing = true
                 val p = (event.x / width).coerceIn(0f, 1f).toDouble()
                 progress = p
+                // 拖过每一根条给一下刻度触感（Slider 微交互）
+                val bar = (p * 55).toInt()
+                if (bar != lastScrubBar) {
+                    lastScrubBar = bar
+                    onScrubTick?.invoke()
+                }
                 onScrub?.invoke(p)
                 invalidate()
                 parent?.requestDisallowInterceptTouchEvent(true)
@@ -226,6 +234,7 @@ class WaveProgressView(ctx: Context) : View(ctx) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 scrubbing = false
+                lastScrubBar = -1
                 val p = (event.x / width).coerceIn(0f, 1f).toDouble()
                 onScrub?.invoke(null)
                 if (event.action == MotionEvent.ACTION_UP) onSeek?.invoke(p)
@@ -367,8 +376,81 @@ class BackgroundView(ctx: Context) : FrameLayout(ctx) {
 }
 
 // 矢量图标（Canvas 绘制，不用 emoji 字符，防系统字体渲染成彩色 emoji / 变形）
+// 微交互：play/pause 形变（三角 <-> 双竖条多边形插值）、爱心弹跳 + 红闪
 class IconView(ctx: Context, var icon: String, var tint: Int = Color.WHITE) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    // 0 = play 三角，1 = pause 双竖条；null 时按 icon 名静态绘制
+    var morphT: Float? = null
+    private var morphAnimator: android.animation.ValueAnimator? = null
+    // 爱心弹跳缩放与点赞红闪（1 -> 0），只影响 heart/heartFill 绘制
+    private var heartScale = 1f
+    private var heartFlash = 0f
+    private var heartAnimator: android.animation.ValueAnimator? = null
+
+    /** 设置播放/暂停并形变过去（animate=false 时直接落位，如首次刷新）。 */
+    fun setPlayPause(pause: Boolean, animate: Boolean = true) {
+        icon = when (icon) {
+            "play", "pause" -> if (pause) "pause" else "play"
+            else -> if (pause) "pauseCircle" else "playCircle"
+        }
+        val target = if (pause) 1f else 0f
+        val from = morphT ?: if (pause) 0f else 1f
+        morphAnimator?.cancel()
+        if (!animate || from == target) {
+            morphT = target
+            invalidate()
+            return
+        }
+        morphAnimator = android.animation.ValueAnimator.ofFloat(from, target).apply {
+            duration = 300L
+            interpolator = android.view.animation.OvershootInterpolator(1.1f)
+            addUpdateListener {
+                morphT = (it.animatedValue as Float).coerceIn(-0.08f, 1.08f)
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    /** 点赞/收藏：心形弹跳，点亮时带一闪粉红再落回原 tint。 */
+    fun animateHeart(filled: Boolean) {
+        icon = if (filled) "heartFill" else "heart"
+        heartAnimator?.cancel()
+        heartFlash = if (filled) 1f else 0f
+        val peak = if (filled) 1.38f else 0.8f
+        heartAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 460L
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener {
+                val t = it.animatedValue as Float
+                // 前 35% 涨到 peak，后段带过冲落回 1
+                heartScale = if (t < 0.35f) {
+                    1f + (peak - 1f) * (t / 0.35f)
+                } else {
+                    val u = (t - 0.35f) / 0.65f
+                    peak + (1f - peak) * u + kotlin.math.sin(u * Math.PI).toFloat() *
+                        (if (filled) -0.07f else 0.05f) * (1f - u)
+                }
+                heartFlash = if (filled) (1f - t) else 0f
+                invalidate()
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    heartScale = 1f
+                    heartFlash = 0f
+                    invalidate()
+                }
+            })
+            start()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        morphAnimator?.cancel()
+        heartAnimator?.cancel()
+        super.onDetachedFromWindow()
+    }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val s = min(width - paddingLeft - paddingRight, height - paddingTop - paddingBottom).toFloat()
@@ -390,16 +472,46 @@ class IconView(ctx: Context, var icon: String, var tint: Int = Color.WHITE) : Vi
                 s * 0.03f, s * 0.03f, paint)
         }
         fun stroke(w: Float) { paint.style = Paint.Style.STROKE; paint.strokeWidth = s * w }
+        // play <-> pause 形变：左右两块四边形顶点逐个插值
+        fun morphGlyph(t: Float, playL: FloatArray, pauseL: FloatArray,
+                       playR: FloatArray, pauseR: FloatArray) {
+            for ((play, pause) in listOf(playL to pauseL, playR to pauseR)) {
+                val p = Path()
+                for (i in 0 until 4) {
+                    val fx = play[i * 2] + (pause[i * 2] - play[i * 2]) * t
+                    val fy = play[i * 2 + 1] + (pause[i * 2 + 1] - play[i * 2 + 1]) * t
+                    if (i == 0) p.moveTo(x(fx), y(fy)) else p.lineTo(x(fx), y(fy))
+                }
+                p.close()
+                canvas.drawPath(p, paint)
+            }
+        }
         when (icon) {
-            "play" -> tri(0.36f, 0.28f, 0.36f, 0.72f, 0.74f, 0.5f)
-            "pause" -> { bar(0.33f, 0.28f, 0.12f, 0.44f); bar(0.55f, 0.28f, 0.12f, 0.44f) }
+            "play", "pause" -> {
+                val t = morphT
+                if (t == null) {
+                    if (icon == "play") tri(0.36f, 0.28f, 0.36f, 0.72f, 0.74f, 0.5f)
+                    else { bar(0.33f, 0.28f, 0.12f, 0.44f); bar(0.55f, 0.28f, 0.12f, 0.44f) }
+                } else morphGlyph(t,
+                    floatArrayOf(0.36f, 0.28f, 0.55f, 0.39f, 0.55f, 0.61f, 0.36f, 0.72f),
+                    floatArrayOf(0.33f, 0.28f, 0.45f, 0.28f, 0.45f, 0.72f, 0.33f, 0.72f),
+                    floatArrayOf(0.55f, 0.39f, 0.74f, 0.5f, 0.74f, 0.5f, 0.55f, 0.61f),
+                    floatArrayOf(0.55f, 0.28f, 0.67f, 0.28f, 0.67f, 0.72f, 0.55f, 0.72f))
+            }
             "prev" -> { bar(0.22f, 0.28f, 0.09f, 0.44f); tri(0.78f, 0.28f, 0.78f, 0.72f, 0.38f, 0.5f) }
             "next" -> { bar(0.69f, 0.28f, 0.09f, 0.44f); tri(0.22f, 0.28f, 0.22f, 0.72f, 0.62f, 0.5f) }
             "playCircle", "pauseCircle" -> {
                 canvas.drawCircle(cx, cy, s * 0.48f, paint)
                 paint.color = Color.parseColor("#1C1C20")
-                if (icon == "playCircle") tri(0.42f, 0.34f, 0.42f, 0.66f, 0.68f, 0.5f)
-                else { bar(0.38f, 0.35f, 0.09f, 0.3f); bar(0.53f, 0.35f, 0.09f, 0.3f) }
+                val t = morphT
+                if (t == null) {
+                    if (icon == "playCircle") tri(0.42f, 0.34f, 0.42f, 0.66f, 0.68f, 0.5f)
+                    else { bar(0.38f, 0.35f, 0.09f, 0.3f); bar(0.53f, 0.35f, 0.09f, 0.3f) }
+                } else morphGlyph(t,
+                    floatArrayOf(0.42f, 0.34f, 0.55f, 0.42f, 0.55f, 0.58f, 0.42f, 0.66f),
+                    floatArrayOf(0.38f, 0.35f, 0.47f, 0.35f, 0.47f, 0.65f, 0.38f, 0.65f),
+                    floatArrayOf(0.55f, 0.42f, 0.68f, 0.5f, 0.68f, 0.5f, 0.55f, 0.58f),
+                    floatArrayOf(0.53f, 0.35f, 0.62f, 0.35f, 0.62f, 0.65f, 0.53f, 0.65f))
             }
             "heart", "heartFill" -> {
                 val p = Path().apply {
@@ -411,7 +523,20 @@ class IconView(ctx: Context, var icon: String, var tint: Int = Color.WHITE) : Vi
                     close()
                 }
                 if (icon == "heart") stroke(0.07f)
+                if (heartFlash > 0f) {
+                    // 点亮瞬间粉红闪一下再落回 tint
+                    val pink = Color.parseColor("#FF2D55")
+                    fun mix(a: Int, b: Int) =
+                        (a + (b - a) * heartFlash).toInt().coerceIn(0, 255)
+                    paint.color = Color.argb(255,
+                        mix(Color.red(tint), Color.red(pink)),
+                        mix(Color.green(tint), Color.green(pink)),
+                        mix(Color.blue(tint), Color.blue(pink)))
+                }
+                canvas.save()
+                canvas.scale(heartScale, heartScale, cx, cy)
                 canvas.drawPath(p, paint)
+                canvas.restore()
             }
             "queue" -> { bar(0.24f, 0.3f, 0.52f, 0.07f); bar(0.24f, 0.465f, 0.52f, 0.07f); bar(0.24f, 0.63f, 0.52f, 0.07f) }
             "person" -> {
